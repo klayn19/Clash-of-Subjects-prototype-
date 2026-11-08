@@ -139,6 +139,51 @@
     .logout-btn:active { transform: translate(2px,2px); box-shadow: 1px 1px 0 var(--gold-dim); }
 
     .topbar-actions { display: flex; align-items: center; gap: 14px; }
+    .manual-help-btn {
+      display: grid;
+      place-items: center;
+      width: 40px;
+      height: 40px;
+      color: var(--gold);
+      background: var(--blue-mid);
+      border: 2px solid var(--gold);
+      font: 700 20px 'Outfit', sans-serif;
+      cursor: pointer;
+    }
+    .manual-help-btn:hover, .manual-help-btn:focus-visible {
+      color: var(--blue-deep);
+      background: var(--gold);
+      outline: 2px solid #fff;
+      outline-offset: 2px;
+    }
+    .manual-dialog {
+      width: min(620px, calc(100vw - 32px));
+      max-height: 85vh;
+      margin: auto;
+      padding: 22px;
+      overflow-y: auto;
+      color: var(--text-dim);
+      background: var(--blue-dark);
+      border: 2px solid var(--gold);
+    }
+    .manual-dialog::backdrop { background: rgba(3,5,16,0.82); }
+    .manual-dialog h2 { margin-bottom: 8px; color: var(--gold); font: 700 19px 'Cinzel', serif; }
+    .manual-dialog p { margin-bottom: 14px; line-height: 1.5; }
+    .manual-dialog ul { padding-left: 22px; }
+    .manual-dialog li { margin-bottom: 10px; line-height: 1.45; }
+    .manual-dialog li strong { color: var(--gold-light); }
+    .manual-dialog-close {
+      display: block;
+      min-height: 42px;
+      margin: 18px 0 0 auto;
+      padding: 8px 16px;
+      color: var(--blue-deep);
+      background: var(--gold);
+      border: 0;
+      font: 700 12px 'Outfit', sans-serif;
+      cursor: pointer;
+    }
+    .manual-dialog-close:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
     .teacher-profile {
       display: flex;
       align-items: center;
@@ -1089,6 +1134,7 @@
     </div>
   </div>
   <div class="topbar-actions">
+    <button type="button" class="manual-help-btn" aria-label="Open teacher system manual" aria-haspopup="dialog" aria-controls="systemManual" onclick="document.getElementById('systemManual').showModal()">?</button>
     <div class="teacher-profile" aria-label="Signed in as {{ session('user_full_name', session('user_name', 'Teacher')) }}">
       <span class="teacher-profile-avatar" aria-hidden="true">{{ strtoupper(substr(session('user_full_name', session('user_name', 'Teacher')), 0, 1)) }}</span>
       <span class="teacher-profile-copy">
@@ -1845,6 +1891,21 @@
   </main>
 </div><!-- .wrapper -->
 </div><!-- .shell -->
+
+<dialog class="manual-dialog" id="systemManual" aria-labelledby="teacherManualTitle" aria-describedby="teacherManualDescription">
+  <h2 id="teacherManualTitle">TEACHER SYSTEM MANUAL</h2>
+  <p id="teacherManualDescription">Use the sidebar to manage your classes, learning materials, grades, and student communication.</p>
+  <ul>
+    <li><strong>Classes:</strong> View your assigned classes and their students.</li>
+    <li><strong>My Questions:</strong> Review questions submitted for your classes.</li>
+    <li><strong>QuizBee, Exam, and Quiz:</strong> Create or manage question sets for each assessment type. Use the controls in each section to select classes and add or import questions.</li>
+    <li><strong>Grades:</strong> Review student scores and grade information for your classes.</li>
+    <li><strong>Submissions &amp; Leaderboard:</strong> Review student submissions and view the class leaderboard.</li>
+    <li><strong>Notes:</strong> Send notes to your students.</li>
+    <li><strong>Logout:</strong> Sign out of the teacher account when you are finished.</li>
+  </ul>
+  <button type="button" class="manual-dialog-close" onclick="document.getElementById('systemManual').close()">CLOSE</button>
+</dialog>
 
 <!-- ===== MODAL: STUDENT SCORES ===== -->
 <div class="modal-overlay" id="modalStudentScore">

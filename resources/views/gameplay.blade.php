@@ -664,6 +664,26 @@
             opacity: 1;
         }
 
+        #focus-loss-overlay {
+            display: none;
+            position: fixed;
+            inset: 0;
+            z-index: 20000;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            background: #030007;
+            color: var(--gold);
+            font-family: 'Press Start 2P', monospace;
+            font-size: 12px;
+            line-height: 1.8;
+            text-align: center;
+        }
+
+        #focus-loss-overlay.active {
+            display: flex;
+        }
+
         .results-modal-card {
             position: relative;
             width: 100%;
@@ -849,19 +869,6 @@
             line-height: 1;
         }
 
-        .btn-replay {
-            background: var(--gold);
-            color: #090d1e;
-            border: 1px solid #ffe070;
-            box-shadow: 0 0 12px rgba(240, 192, 0, 0.4);
-            font-weight: bold;
-        }
-        .btn-replay:hover {
-            background: #ffe070;
-            transform: translateY(-2px);
-            box-shadow: 0 0 18px rgba(240, 192, 0, 0.7);
-        }
-
         .btn-dashboard {
             background: rgba(30, 42, 80, 0.9);
             color: var(--gold);
@@ -870,16 +877,6 @@
         .btn-dashboard:hover {
             background: rgba(45, 60, 110, 0.95);
             border-color: var(--gold);
-            transform: translateY(-2px);
-        }
-
-        .btn-close {
-            background: rgba(139, 26, 26, 0.8);
-            color: #ffaaaa;
-            border: 1px solid #ff4444;
-        }
-        .btn-close:hover {
-            background: rgba(180, 30, 30, 0.9);
             transform: translateY(-2px);
         }
 
@@ -1229,8 +1226,6 @@
             <div class="modal-corner bl"></div>
             <div class="modal-corner br"></div>
             
-            <button class="modal-close-x" onclick="closeResultsModal()">&times;</button>
-            
             <div class="results-modal-header">
                 <div class="header-icon">⚔️</div>
                 <h2>QUESTION CYCLE COMPLETED</h2>
@@ -1264,22 +1259,35 @@
                 </div>
             </div>
 
-            <!-- Action Buttons -->
+            <!-- Return to dashboard after the session ends -->
             <div class="results-actions">
-                <button class="results-btn btn-replay" onclick="replayQuestionCycle()">
-                    <i class="fas fa-redo-alt"></i> PLAY AGAIN
-                </button>
                 <a href="{{ route('student.dashboard') }}" class="results-btn btn-dashboard">
                     <i class="fas fa-tachometer-alt"></i> DASHBOARD
                 </a>
-                <button class="results-btn btn-close" onclick="closeResultsModal()">
-                    <i class="fas fa-times"></i> CLOSE
-                </button>
             </div>
         </div>
     </div>
 
+    <div id="focus-loss-overlay" role="status" aria-live="polite" aria-hidden="true">
+        Gameplay is hidden while this window is inactive.
+    </div>
+
     <script>
+        const focusLossOverlay = document.getElementById('focus-loss-overlay');
+
+        function updateGameplayVisibility() {
+            if (!focusLossOverlay) return;
+
+            const inactive = document.visibilityState !== 'visible' || !document.hasFocus();
+            focusLossOverlay.classList.toggle('active', inactive);
+            focusLossOverlay.setAttribute('aria-hidden', String(!inactive));
+        }
+
+        document.addEventListener('visibilitychange', updateGameplayVisibility);
+        window.addEventListener('blur', updateGameplayVisibility);
+        window.addEventListener('focus', updateGameplayVisibility);
+        updateGameplayVisibility();
+
         /* ============================================================
            AUTO-FIT GAMEPLAY CANVAS
            ============================================================ */
@@ -1852,21 +1860,11 @@
                     congratsBanner.style.background = 'linear-gradient(90deg, rgba(80, 30, 30, 0.35) 0%, rgba(130, 40, 40, 0.5) 50%, rgba(80, 30, 30, 0.35) 100%)';
                     congratsBanner.style.borderColor = '#ff5566';
                     congratsTitle.innerText = '🛡️ QUESTION CYCLE COMPLETED 🛡️';
-                    congratsMessage.innerText = `You completed the cycle with ${correct} correct and ${mistakes} mistake(s). Try again to reach your peak!`;
+                    congratsMessage.innerText = `You completed the cycle with ${correct} correct and ${mistakes} mistake(s). Keep practicing to reach your peak!`;
                 }
             }
 
             backdrop.classList.add('active');
-        }
-
-        function closeResultsModal() {
-            const backdrop = document.getElementById('results-modal-overlay');
-            if (backdrop) backdrop.classList.remove('active');
-        }
-
-        function replayQuestionCycle() {
-            closeResultsModal();
-            window.location.reload();
         }
 
         // Global function for Unity WebGL / external JS callers

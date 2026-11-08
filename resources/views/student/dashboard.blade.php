@@ -470,6 +470,34 @@
       border: 2px solid var(--gold);
     }
     .quizbee-dialog::backdrop { background: rgba(3,5,16,0.78); }
+    .manual-dialog {
+      width: min(620px, calc(100vw - 32px));
+      max-height: 85vh;
+      margin: auto;
+      padding: 22px;
+      overflow-y: auto;
+      color: var(--text-dim);
+      background: var(--blue-dark);
+      border: 2px solid var(--gold);
+    }
+    .manual-dialog::backdrop { background: rgba(3,5,16,0.82); }
+    .manual-dialog h2 { margin-bottom: 8px; color: var(--gold); font: 700 19px 'Cinzel', serif; }
+    .manual-dialog p { margin-bottom: 14px; line-height: 1.5; }
+    .manual-dialog ul { padding-left: 22px; }
+    .manual-dialog li { margin: 0 0 10px; line-height: 1.45; }
+    .manual-dialog li strong { color: var(--gold-light); }
+    .manual-dialog-close {
+      display: block;
+      min-height: 42px;
+      margin: 18px 0 0 auto;
+      padding: 8px 16px;
+      color: var(--blue-deep);
+      background: var(--gold);
+      border: 0;
+      font: 700 12px 'Outfit', sans-serif;
+      cursor: pointer;
+    }
+    .manual-dialog-close:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
     .sr-only {
       position: absolute;
       width: 1px;
@@ -1198,6 +1226,9 @@
           @endif
         </div>
       </div>
+      <button type="button" class="header-icon-btn" aria-label="Open student system manual" aria-haspopup="dialog" aria-controls="systemManual" onclick="document.getElementById('systemManual').showModal()">
+        <span aria-hidden="true">?</span>
+      </button>
       <div class="header-menu">
         <button type="button" class="profile-toggle" id="profileToggle" aria-label="Student account menu" aria-controls="profilePopover" aria-expanded="false" onclick="toggleHeaderMenu('profilePopover', this)">
           <span class="profile-avatar" aria-hidden="true">{{ strtoupper(substr(session('user_full_name', session('user_name', 'Student')), 0, 1)) }}</span>
@@ -1554,6 +1585,19 @@
       <button type="submit" class="quizbee-submit" id="quizbeeSubmit">JOIN QUIZBEE</button>
     </div>
   </form>
+</dialog>
+
+<dialog class="manual-dialog" id="systemManual" aria-labelledby="studentManualTitle" aria-describedby="studentManualDescription">
+  <h2 id="studentManualTitle">STUDENT SYSTEM MANUAL</h2>
+  <p id="studentManualDescription">Use the dashboard menu and game cards to access these features.</p>
+  <ul>
+    <li><strong>Game &amp; Grades:</strong> Open GK Arena, enter a teacher-issued QuizBee code, or start Gameplay. Use the subject and type filters to review recorded grades.</li>
+    <li><strong>QuizBee History:</strong> Review completed QuizBee attempts and their question-and-answer details.</li>
+    <li><strong>Leaderboard:</strong> Choose your section and subject, then load the leaderboard to compare scores.</li>
+    <li><strong>Teacher Notes:</strong> Read teacher messages, mark messages as read, or use the notification bell to see recent notes.</li>
+    <li><strong>Account menu:</strong> View your account details or sign out.</li>
+  </ul>
+  <button type="button" class="manual-dialog-close" onclick="document.getElementById('systemManual').close()">CLOSE</button>
 </dialog>
 
 <script>

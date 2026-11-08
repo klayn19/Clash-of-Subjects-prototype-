@@ -40,6 +40,18 @@
     .gem { width: 8px; height: 8px; background: var(--gold); transform: rotate(45deg); box-shadow: 0 0 6px rgba(240,192,0,0.5); }
     .logout-btn { background: var(--blue-mid); color: var(--gold); padding: 9px 16px; border: 2px solid var(--gold); font-family: 'Outfit', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; box-shadow: 3px 3px 0 var(--gold-dim); text-decoration: none; letter-spacing: 0.1em; transition: all 0.05s steps(1); }
     .logout-btn:hover { background: var(--gold); color: var(--blue-deep); box-shadow: 4px 4px 0 var(--gold-dim); transform: translate(-1px,-1px); }
+    .topbar-actions { display: flex; align-items: center; gap: 12px; }
+    .manual-help-btn { width: 40px; height: 40px; color: var(--gold); background: var(--blue-mid); border: 2px solid var(--gold); font: 700 20px 'Outfit', sans-serif; cursor: pointer; }
+    .manual-help-btn:hover, .manual-help-btn:focus-visible { color: var(--blue-deep); background: var(--gold); outline: 2px solid #fff; outline-offset: 2px; }
+    .manual-dialog { width: min(620px, calc(100vw - 32px)); max-height: 85vh; margin: auto; padding: 22px; overflow-y: auto; color: var(--text-muted); background: var(--blue-dark); border: 2px solid var(--gold); }
+    .manual-dialog::backdrop { background: rgba(3,5,16,0.82); }
+    .manual-dialog h2 { margin-bottom: 8px; color: var(--gold); font: 700 19px 'Cinzel', serif; }
+    .manual-dialog p { margin-bottom: 14px; line-height: 1.5; }
+    .manual-dialog ul { padding-left: 22px; }
+    .manual-dialog li { margin-bottom: 10px; line-height: 1.45; }
+    .manual-dialog li strong { color: var(--gold-light); }
+    .manual-dialog-close { display: block; min-height: 42px; margin: 18px 0 0 auto; padding: 8px 16px; color: var(--blue-deep); background: var(--gold); border: 0; font: 700 12px 'Outfit', sans-serif; cursor: pointer; }
+    .manual-dialog-close:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
 
     /* ===== SIDEBAR / MAIN ===== */
     .wrapper { display: flex; flex: 1; min-height: 0; overflow: hidden; }
@@ -334,7 +346,10 @@
         <div class="topbar-subtitle">ADMIN COMMAND CENTER</div>
       </div>
     </div>
-    <a href="{{ route('logout') }}" class="logout-btn"><i class="fas fa-sign-out-alt"></i> LOGOUT</a>
+    <div class="topbar-actions">
+      <button type="button" class="manual-help-btn" aria-label="Open admin system manual" aria-haspopup="dialog" aria-controls="systemManual" onclick="document.getElementById('systemManual').showModal()">?</button>
+      <a href="{{ route('logout') }}" class="logout-btn"><i class="fas fa-sign-out-alt"></i> LOGOUT</a>
+    </div>
   </div>
 
   <div class="wrapper">
@@ -795,6 +810,20 @@
     </div>
   </div>
 </div>
+
+<dialog class="manual-dialog" id="systemManual" aria-labelledby="adminManualTitle" aria-describedby="adminManualDescription">
+  <h2 id="adminManualTitle">ADMIN SYSTEM MANUAL</h2>
+  <p id="adminManualDescription">Use the sidebar to manage student accounts, teachers, and school sections.</p>
+  <ul>
+    <li><strong>Students:</strong> Browse and manage student records, including account details and assigned sections.</li>
+    <li><strong>LRN Verification:</strong> Review student LRN verification submissions and their current status.</li>
+    <li><strong>Teachers:</strong> View registered teachers and manage their section assignments.</li>
+    <li><strong>Register:</strong> Create a teacher account and assign the teacher to one or more sections.</li>
+    <li><strong>Sections:</strong> Add, edit, or delete school sections. Review the confirmation before deleting.</li>
+    <li><strong>Logout:</strong> Sign out of the admin account when you are finished.</li>
+  </ul>
+  <button type="button" class="manual-dialog-close" onclick="document.getElementById('systemManual').close()">CLOSE</button>
+</dialog>
 
 {{-- ===== MODAL: STUDENT GRADES ===== --}}
 <div class="modal-overlay" id="modalGrades">
