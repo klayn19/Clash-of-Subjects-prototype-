@@ -10,33 +10,64 @@ class ScoreController extends Controller
 {
     public function recordMultiplayerWin(Request $request)
     {
+        return $this->recordMultiplayerResult('win');
+    }
+
+    public function recordMultiplayerLoss(Request $request)
+    {
+        return $this->recordMultiplayerResult('loss');
+    }
+
+    private function recordMultiplayerResult(string $result)
+    {
         if (session('user_role') !== 'student' || !session('user_id')) {
             return response()->json([
                 'success' => false,
-                'message' => 'Please log in as a student to record a multiplayer win.',
+                'message' => 'Please log in as a student to record a multiplayer result.',
             ], 403);
         }
 
         $studentId = (int) session('user_id');
-        $updated = DB::table('users')
-            ->where('id', $studentId)
-            ->where('role', 'student')
-            ->increment('multiplayer_wins');
+        $wins = DB::transaction(function () use ($studentId, $result) {
+            $student = DB::table('users')
+                ->where('id', $studentId)
+                ->where('role', 'student')
+                ->lockForUpdate()
+                ->first(['multiplayer_wins']);
 
-        if (!$updated) {
+            if (!$student) {
+                return null;
+            }
+
+            $wins = $result === 'win'
+                ? (int) $student->multiplayer_wins + 1
+                : max(0, (int) $student->multiplayer_wins - 1);
+
+            DB::table('users')
+                ->where('id', $studentId)
+                ->update(['multiplayer_wins' => $wins, 'updated_at' => now()]);
+
+            DB::table('multiplayer_match_history')->insert([
+                'student_id' => $studentId,
+                'result' => $result,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+
+            return $wins;
+        });
+
+        if ($wins === null) {
             return response()->json([
                 'success' => false,
                 'message' => 'Student account was not found.',
             ], 404);
         }
 
-        $wins = (int) DB::table('users')
-            ->where('id', $studentId)
-            ->value('multiplayer_wins');
-
         return response()->json([
             'success' => true,
             'wins' => $wins,
+            'points' => $wins,
             'tier' => $wins >= 20 ? 'gold' : ($wins >= 15 ? 'silver' : ($wins >= 10 ? 'bronze' : null)),
         ]);
     }

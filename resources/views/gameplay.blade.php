@@ -192,6 +192,17 @@
             outline-offset: 3px;
         }
 
+        .results-scoreboard-trigger {
+            position: fixed;
+            right: max(16px, env(safe-area-inset-right));
+            bottom: max(16px, env(safe-area-inset-bottom));
+            z-index: 70;
+        }
+
+        .results-scoreboard-trigger[hidden] {
+            display: none !important;
+        }
+
         #mobile-input-bar {
             display: none !important;
         }
@@ -1218,9 +1229,23 @@
         <span>FULLSCREEN</span>
     </button>
 
+    <button
+        id="results-scoreboard-btn"
+        class="hud-btn results-scoreboard-trigger"
+        type="button"
+        aria-haspopup="dialog"
+        aria-controls="results-modal-overlay"
+        onclick="openQuestionResultsModal()"
+        hidden
+    >
+        <i class="fas fa-trophy" aria-hidden="true"></i>
+        <span class="btn-label">SCOREBOARD</span>
+    </button>
+
     <!-- QUESTION CYCLE COMPLETED RESULTS MODAL -->
-    <div id="results-modal-overlay" class="results-modal-backdrop">
+    <div id="results-modal-overlay" class="results-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="results-modal-title" aria-hidden="true">
         <div class="results-modal-card">
+            <button type="button" class="modal-close-x" aria-label="Close scoreboard" onclick="closeQuestionResultsModal()">×</button>
             <div class="modal-corner tl"></div>
             <div class="modal-corner tr"></div>
             <div class="modal-corner bl"></div>
@@ -1228,7 +1253,7 @@
             
             <div class="results-modal-header">
                 <div class="header-icon">⚔️</div>
-                <h2>QUESTION CYCLE COMPLETED</h2>
+                <h2 id="results-modal-title">QUESTION CYCLE COMPLETED</h2>
                 <p class="header-subtitle">ARENA SUMMARY & HIGHEST POINTS</p>
             </div>
 
@@ -1864,7 +1889,25 @@
                 }
             }
 
+            const scoreboardButton = document.getElementById('results-scoreboard-btn');
+            if (scoreboardButton) scoreboardButton.hidden = false;
+        }
+
+        function openQuestionResultsModal() {
+            const backdrop = document.getElementById('results-modal-overlay');
+            const scoreboardButton = document.getElementById('results-scoreboard-btn');
+            if (!backdrop || !scoreboardButton || scoreboardButton.hidden) return;
+
             backdrop.classList.add('active');
+            backdrop.setAttribute('aria-hidden', 'false');
+        }
+
+        function closeQuestionResultsModal() {
+            const backdrop = document.getElementById('results-modal-overlay');
+            if (!backdrop) return;
+
+            backdrop.classList.remove('active');
+            backdrop.setAttribute('aria-hidden', 'true');
         }
 
         // Global function for Unity WebGL / external JS callers

@@ -27,6 +27,13 @@ class StudentScoreDashboardTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('multiplayer_match_history', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('student_id');
+            $table->string('result', 4);
+            $table->timestamps();
+        });
+
         Schema::create('classes', function (Blueprint $table) {
             $table->id();
             $table->string('name');
@@ -562,6 +569,12 @@ class StudentScoreDashboardTest extends TestCase
                 ->assertJsonPath('wins', $wins)
                 ->assertJsonPath('tier', $wins >= 20 ? 'gold' : 'silver');
         }
+
+        $this->assertDatabaseCount('multiplayer_match_history', 11);
+        $this->assertDatabaseHas('multiplayer_match_history', [
+            'student_id' => $studentId,
+            'result' => 'win',
+        ]);
     }
 
     public function test_multiplayer_victory_requires_a_student_session(): void
@@ -569,6 +582,102 @@ class StudentScoreDashboardTest extends TestCase
         $this->postJson('/api/multiplayer/victory')
             ->assertForbidden()
             ->assertJsonPath('success', false);
+    }
+
+    public function test_multiplayer_loss_deducts_one_point_without_going_below_zero_and_is_saved_to_history(): void
+    {
+        $studentId = DB::table('users')->insertGetId([
+            'first_name' => 'Losing',
+            'last_name' => 'Student',
+            'email' => 'losing@example.test',
+            'role' => 'student',
+            'multiplayer_wins' => 1,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->postJson('/api/multiplayer/loss')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('wins', 0)
+            ->assertJsonPath('points', 0);
+
+        $this->postJson('/api/multiplayer/loss')
+            ->assertOk()
+            ->assertJsonPath('wins', 0);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $studentId,
+            'multiplayer_wins' => 0,
+        ]);
+        $this->assertDatabaseCount('multiplayer_match_history', 2);
+        $this->assertDatabaseHas('multiplayer_match_history', [
+            'student_id' => $studentId,
+            'result' => 'loss',
+        ]);
+    }
+
+    public function test_dashboard_shows_recent_multiplayer_results_and_no_subject_personal_best_panel(): void
+    {
+        $studentId = DB::table('users')->insertGetId([
+            'first_name' => 'History',
+            'last_name' => 'Student',
+            'email' => 'history@example.test',
+            'role' => 'student',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('multiplayer_match_history')->insert([
+            [
+                'student_id' => $studentId,
+                'result' => 'win',
+                'created_at' => now()->subMinute(),
+                'updated_at' => now()->subMinute(),
+            ],
+            [
+                'student_id' => $studentId,
+                'result' => 'loss',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->get('/student/dashboard')
+            ->assertOk()
+            ->assertSee('Your match history')
+            ->assertSee('LAST 2 MATCHES')
+            ->assertSee('VICTORY')
+            ->assertSee('DEFEAT')
+            ->assertSee('MATCH 02')
+            ->assertSee('MATCH 01')
+            ->assertSeeInOrder(['GAME MODES', 'MULTIPLAYER REWARD', 'MY GRADES'])
+            ->assertDontSee('SUBJECT PERSONAL BESTS');
+    }
+
+    public function test_dashboard_explains_when_trophy_points_have_no_match_details(): void
+    {
+        $studentId = DB::table('users')->insertGetId([
+            'first_name' => 'Legacy',
+            'last_name' => 'Student',
+            'email' => 'legacy@example.test',
+            'role' => 'student',
+            'multiplayer_wins' => 4,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->get('/student/dashboard')
+            ->assertOk()
+            ->assertSee('Your trophy points were saved without individual match details');
     }
 
     public function test_dashboard_displays_the_multiplayer_trophy_tier_from_saved_wins(): void

@@ -77,6 +77,8 @@ Route::post('/backend/delete_class.php',       [TeacherController::class, 'delet
 Route::post('/backend/delete_question.php',    [TeacherController::class, 'deleteSubmittedQuestion']);
 Route::post('/backend/delete_question_set.php', [TeacherController::class, 'deleteSubmittedQuestionSet']);
 Route::post('/backend/save_questions.php',     [TeacherController::class, 'saveQuestions']);
+Route::get('/backend/get_assessment_timer', [TeacherController::class, 'getAssessmentTimer']);
+Route::post('/backend/save_assessment_timer', [TeacherController::class, 'saveAssessmentTimer']);
 Route::post('/backend/bulk_upload_questions.php', [TeacherController::class, 'bulkUploadQuestions'])
     ->middleware('throttle:10,1')
     ->name('teacher.questions.bulk-upload');

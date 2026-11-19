@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use App\Mail\LowGradeAlert;
 use App\Mail\ParentLowGradeAlert;
 use App\Models\Section;
@@ -92,6 +93,44 @@ class TeacherController extends Controller
             ->orderBy('classes.id')
             ->get();
 
+        $questionAnswerStats = collect();
+        if (
+            Schema::hasTable('quizbee_attempts')
+            && Schema::hasTable('quizbee_attempt_questions')
+            && Schema::hasColumn('quizbee_attempt_questions', 'is_correct')
+        ) {
+            $latestAnswers = DB::table('quizbee_attempt_questions as answers')
+                ->join('quizbee_attempts as attempts', 'attempts.id', '=', 'answers.attempt_id')
+                ->whereNotNull('answers.is_correct')
+                ->selectRaw('MAX(answers.id) as answer_id')
+                ->groupBy('answers.question_id', 'attempts.student_id');
+
+            $questionAnswerStats = DB::table('quizbee_attempt_questions as answer_rows')
+                ->joinSub($latestAnswers, 'latest_answers', function ($join) {
+                    $join->on('latest_answers.answer_id', '=', 'answer_rows.id');
+                })
+                ->join('quizbee_attempts as attempts', 'attempts.id', '=', 'answer_rows.attempt_id')
+                ->join('questions', 'questions.id', '=', 'answer_rows.question_id')
+                ->join('classes', 'classes.id', '=', 'questions.class_id')
+                ->where('classes.teacher_id', $teacherId)
+                ->whereRaw('LOWER(questions.subject) = ?', [$assignedSubject])
+                ->whereExists(function ($query) {
+                    $query->selectRaw('1')
+                        ->from('class_students')
+                        ->whereColumn('class_students.class_id', 'questions.class_id')
+                        ->whereColumn('class_students.student_id', 'attempts.student_id');
+                })
+                ->groupBy('answer_rows.question_id')
+                ->selectRaw(
+                    'answer_rows.question_id, '
+                    . 'COUNT(DISTINCT CASE WHEN answer_rows.is_correct = 1 THEN attempts.student_id END) as correct_student_count, '
+                    . 'COUNT(DISTINCT CASE WHEN answer_rows.is_correct = 0 THEN attempts.student_id END) as incorrect_student_count, '
+                    . 'COUNT(DISTINCT attempts.student_id) as answered_student_count'
+                )
+                ->get()
+                ->keyBy('question_id');
+        }
+
         $submittedQuestionSets = DB::table('questions')
             ->join('classes', 'questions.class_id', '=', 'classes.id')
             ->where('classes.teacher_id', $teacherId)
@@ -123,6 +162,12 @@ class TeacherController extends Controller
                 'classes.name as class_name',
                 'classes.section',
             ])
+            ->each(function ($question) use ($questionAnswerStats) {
+                $stats = $questionAnswerStats->get($question->id);
+                $question->correct_student_count = (int) ($stats->correct_student_count ?? 0);
+                $question->incorrect_student_count = (int) ($stats->incorrect_student_count ?? 0);
+                $question->answered_student_count = (int) ($stats->answered_student_count ?? 0);
+            })
             ->groupBy(fn ($question) => implode('|', [
                 $question->class_id,
                 strtolower($question->subject),
@@ -159,6 +204,7 @@ class TeacherController extends Controller
 
         DB::table('questions')->where('class_id', $request->class_id)->delete();
         DB::table('student_scores')->where('class_id', $request->class_id)->delete();
+        DB::table('assessment_timer_settings')->where('class_id', $request->class_id)->delete();
         DB::table('classes')->where('id', $request->class_id)->delete();
 
         return response()->json(['success' => true]);
@@ -238,7 +284,159 @@ class TeacherController extends Controller
             return response()->json(['success' => false, 'message' => 'Question set was not found.'], 404);
         }
 
+        if (in_array($validated['type'], ['quiz', 'exam'], true)) {
+            DB::table('assessment_timer_settings')
+                ->where('class_id', $validated['class_id'])
+                ->whereRaw('LOWER(subject) = ?', [$assignedSubject])
+                ->where('type', $validated['type'])
+                ->where('quarter', $validated['quarter'])
+                ->where('sequence_number', $validated['sequence_number'])
+                ->delete();
+        }
+
         return response()->json(['success' => true, 'deleted' => $deleted]);
+    }
+
+    private function persistAssessmentTimerSettings(
+        array $classIds,
+        string $subject,
+        string $type,
+        int $quarter,
+        int $sequenceNumber,
+        int $timeLimitMinutes
+    ): void {
+        $keys = [
+            'subject' => $subject,
+            'type' => $type,
+            'quarter' => $quarter,
+            'sequence_number' => $sequenceNumber,
+        ];
+
+        if ($timeLimitMinutes === 0) {
+            DB::table('assessment_timer_settings')
+                ->whereIn('class_id', $classIds)
+                ->where($keys)
+                ->delete();
+
+            return;
+        }
+
+        $now = now();
+        $rows = array_map(
+            fn (int $classId) => [
+                'class_id' => $classId,
+                ...$keys,
+                'time_limit_minutes' => $timeLimitMinutes,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ],
+            $classIds
+        );
+
+        DB::table('assessment_timer_settings')->upsert(
+            $rows,
+            ['class_id', 'subject', 'type', 'quarter', 'sequence_number'],
+            ['time_limit_minutes', 'updated_at']
+        );
+    }
+
+    public function getAssessmentTimer(Request $request)
+    {
+        if (session('user_role') !== 'teacher' || !session('user_id')) {
+            return response()->json(['success' => false, 'message' => 'Session expired. Please refresh the page and log in.'], 403);
+        }
+
+        $validated = $request->validate([
+            'class_ids' => 'required|array|min:1',
+            'class_ids.*' => 'required|integer|distinct|exists:classes,id',
+            'subject' => 'required|string|max:100',
+            'type' => 'required|in:quiz,exam',
+            'quarter' => 'required|integer|between:1,4',
+            'sequence_number' => 'required|integer|min:1',
+        ]);
+        $assignedSubject = $this->assignedTeacherSubject();
+        if (!$assignedSubject || strtolower(trim($validated['subject'])) !== $assignedSubject) {
+            return response()->json(['success' => false, 'message' => 'You can only manage timers for your assigned subject.'], 403);
+        }
+
+        $classIds = array_map('intval', $validated['class_ids']);
+        $ownedClassCount = DB::table('classes')
+            ->whereIn('id', $classIds)
+            ->where('teacher_id', session('user_id'))
+            ->count();
+        if ($ownedClassCount !== count($classIds)) {
+            return response()->json(['success' => false, 'message' => 'One or more classes were not found or are not yours.'], 404);
+        }
+
+        $settings = DB::table('assessment_timer_settings')
+            ->whereIn('class_id', $classIds)
+            ->where('subject', $assignedSubject)
+            ->where('type', $validated['type'])
+            ->where('quarter', $validated['quarter'])
+            ->where('sequence_number', $validated['sequence_number'])
+            ->get(['class_id', 'time_limit_minutes'])
+            ->keyBy('class_id');
+        $values = collect($classIds)
+            ->map(fn (int $classId) => isset($settings[$classId])
+                ? (int) $settings[$classId]->time_limit_minutes
+                : null)
+            ->unique();
+
+        return response()->json([
+            'success' => true,
+            'time_limit_minutes' => $values->count() === 1 ? $values->first() : null,
+            'mixed' => $values->count() > 1,
+        ]);
+    }
+
+    public function saveAssessmentTimer(Request $request)
+    {
+        if (session('user_role') !== 'teacher' || !session('user_id')) {
+            return response()->json(['success' => false, 'message' => 'Session expired. Please refresh the page and log in.'], 403);
+        }
+
+        $validated = $request->validate([
+            'class_ids' => 'required|array|min:1',
+            'class_ids.*' => 'required|integer|distinct|exists:classes,id',
+            'subject' => 'required|string|max:100',
+            'type' => 'required|in:quiz,exam',
+            'quarter' => 'required|integer|between:1,4',
+            'sequence_number' => 'required|integer|min:1',
+            'time_limit_minutes' => 'required|integer|between:0,60',
+        ]);
+        $assignedSubject = $this->assignedTeacherSubject();
+        if (!$assignedSubject || strtolower(trim($validated['subject'])) !== $assignedSubject) {
+            return response()->json(['success' => false, 'message' => 'You can only manage timers for your assigned subject.'], 403);
+        }
+
+        $classIds = array_map('intval', $validated['class_ids']);
+        $ownedClassCount = DB::table('classes')
+            ->whereIn('id', $classIds)
+            ->where('teacher_id', session('user_id'))
+            ->count();
+        if ($ownedClassCount !== count($classIds)) {
+            return response()->json(['success' => false, 'message' => 'One or more classes were not found or are not yours.'], 404);
+        }
+
+        DB::transaction(function () use ($validated, $classIds, $assignedSubject) {
+            $this->persistAssessmentTimerSettings(
+                $classIds,
+                $assignedSubject,
+                $validated['type'],
+                (int) $validated['quarter'],
+                (int) $validated['sequence_number'],
+                (int) $validated['time_limit_minutes']
+            );
+        });
+
+        return response()->json([
+            'success' => true,
+            'message' => (int) $validated['time_limit_minutes'] === 0
+                ? 'The custom per-question timer was removed.'
+                : 'The per-question timer was saved.',
+            'classes_updated' => count($classIds),
+            'time_limit_minutes' => (int) $validated['time_limit_minutes'],
+        ]);
     }
 
     // ─── SAVE QUESTIONS ───────────────────────────────────────────
@@ -325,6 +523,7 @@ class TeacherController extends Controller
                 }
 
                 DB::table('questions')->insert($rows);
+
             }
         });
 
@@ -574,6 +773,7 @@ class TeacherController extends Controller
             'quarter'         => 'nullable|integer|between:1,4',
             'sequence_number' => 'nullable|integer|min:1',
             'quiz_number'     => 'nullable|integer|min:1',
+            'assessment_number' => 'nullable|integer|min:1',
         ]);
 
         $query = DB::table('questions');
@@ -612,7 +812,10 @@ class TeacherController extends Controller
             $request->input('mode') === 'quizbee' ? 'quizbee' : $type
         );
 
-        $sequenceNumber = $request->input('quiz_number', $request->input('sequence_number'));
+        $sequenceNumber = $request->input(
+            'quiz_number',
+            $request->input('sequence_number', $request->input('assessment_number'))
+        );
         $buildQuery = function () use ($request, $classIds, $isStudent, $subject, $isMixed, $type, $sequenceNumber) {
             $q = DB::table('questions');
             if ($isStudent || $classIds !== []) {
@@ -683,6 +886,23 @@ class TeacherController extends Controller
             $quizbeeHistory->recordServedQuestion($quizbeeAttemptId, $question);
         }
 
+        $timeLimitSeconds = 0;
+        if (
+            in_array($type, ['quiz', 'exam'], true)
+            && $sequenceNumber !== null
+            && $sequenceNumber !== ''
+            && $question->class_id !== null
+        ) {
+            $timeLimitMinutes = DB::table('assessment_timer_settings')
+                ->where('class_id', $question->class_id)
+                ->whereRaw('LOWER(subject) = ?', [strtolower(trim($question->subject))])
+                ->where('type', $type)
+                ->where('quarter', $question->quarter)
+                ->where('sequence_number', $question->sequence_number)
+                ->value('time_limit_minutes');
+            $timeLimitSeconds = (int) $timeLimitMinutes * 60;
+        }
+
         $remainingAfterThis = max(0, $remainingCount - 1);
         $isLast = ($remainingAfterThis === 0);
 
@@ -704,6 +924,7 @@ class TeacherController extends Controller
             'is_last'         => $isLast,
             'remaining'       => $remainingAfterThis,
             'total_questions' => $totalQuestionsInPool,
+            'time_limit_seconds' => $timeLimitSeconds,
         ]);
     }
 

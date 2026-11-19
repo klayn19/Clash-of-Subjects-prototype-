@@ -16,7 +16,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@550;700;800&family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
 <style>
-* { margin: 0; padding: 0; box-sizing: border-box; image-rendering: pixelated; }
+* { margin: 0; padding: 0; box-sizing: border-box; }
 
 :root {
   --gold: #f0c030;
@@ -36,7 +36,7 @@ body {
   justify-content: center;
   background: #050308;
   overflow-x: hidden;
-  overflow-y: hidden;
+  overflow-y: auto;
   position: relative;
 }
 
@@ -230,10 +230,6 @@ body[data-active-form="resetForm"] .card-wrap {
 .card-footer a { color: var(--gold); cursor: pointer; text-decoration: none; font-weight: bold; }
 .card-footer a:hover { text-decoration: underline; }
 
-* {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect x='0' y='0' width='4' height='4' fill='%23f0a000'/%3E%3Crect x='0' y='4' width='4' height='4' fill='%23f0a000'/%3E%3Crect x='0' y='8' width='4' height='4' fill='%23f0a000'/%3E%3Crect x='4' y='4' width='4' height='4' fill='%23f0a000'/%3E%3Crect x='8' y='8' width='4' height='4' fill='%23f0a000'/%3E%3C/svg%3E") 0 0, default;
-}
-
 /* ===== TABLET RESPONSIVE (481px – 768px) ===== */
 @media (min-width: 481px) and (max-width: 768px) {
   .card-wrap {
@@ -292,6 +288,234 @@ body[data-active-form="resetForm"] .card-wrap {
   .tabs { gap: 0; }
   .tab-btn { font-size: 9px; }
   .field label { font-size: 10px; }
+}
+
+/* ===== AUTHENTICATION DESIGN SYSTEM ===== */
+:root {
+  --gold: #f5c84b;
+  --gold-dim: #806422;
+  --blue-dark: #0c142b;
+  --blue-mid: #2a385d;
+  --blue-deep: #091126;
+  --text-dim: #eef2ff;
+  --text-muted: #a7b3cd;
+}
+body {
+  min-height: 100vh;
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 28px 16px;
+  background: #080e1f;
+}
+body[data-active-form="registerForm"],
+body[data-active-form="forgotForm"],
+body[data-active-form="resetForm"] {
+  place-items: start center;
+}
+.scanlines {
+  opacity: 0.35;
+  background: repeating-linear-gradient(0deg, transparent 0 3px, rgba(0, 0, 0, 0.12) 3px 4px);
+}
+.vignette { background: radial-gradient(ellipse at center, transparent 48%, rgba(0, 0, 0, 0.66) 100%); }
+.card-wrap {
+  width: min(460px, 100%);
+  max-width: 460px;
+  max-height: none;
+  padding: 0;
+  margin: auto;
+}
+body[data-active-form="registerForm"] .card-wrap,
+body[data-active-form="forgotForm"] .card-wrap,
+body[data-active-form="resetForm"] .card-wrap {
+  max-height: none;
+  margin-top: 8px;
+}
+.card {
+  padding: clamp(24px, 5vw, 36px);
+  overflow: hidden;
+  background: linear-gradient(150deg, rgba(17, 29, 57, 0.97), rgba(10, 18, 39, 0.98));
+  border: 1px solid rgba(157, 177, 220, 0.22);
+  border-radius: 20px;
+  box-shadow: 0 26px 80px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(245, 200, 75, 0.26), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+.card::before {
+  left: 18px;
+  right: 18px;
+  height: 1px;
+  opacity: 0.8;
+}
+.corner { width: 7px; height: 7px; border-radius: 2px; }
+.corner.tl { top: -3px; left: -3px; }
+.corner.tr { top: -3px; right: -3px; }
+.corner.bl { bottom: -3px; left: -3px; }
+.corner.br { bottom: -3px; right: -3px; }
+.crest-title {
+  color: #ffe28a;
+  font-size: clamp(23px, 5vw, 28px);
+  letter-spacing: 0.075em;
+  text-shadow: 0 0 26px rgba(245, 200, 75, 0.18);
+}
+.crest-sub {
+  margin-bottom: 20px;
+  color: #9eacc7;
+  font-size: 11px;
+  letter-spacing: 0.2em;
+}
+.divider { gap: 12px; margin-bottom: 20px; }
+.divider-line { height: 1px; opacity: 0.72; }
+.divider-gem {
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 14px rgba(245, 200, 75, 0.42);
+}
+.tabs {
+  gap: 4px;
+  margin-bottom: 20px;
+  padding: 4px;
+  background: rgba(7, 14, 30, 0.56);
+  border: 1px solid rgba(157, 177, 220, 0.16);
+  border-radius: 11px;
+}
+.tab-btn {
+  min-height: 42px;
+  padding: 10px 8px;
+  color: #9eacc7;
+  background: transparent;
+  border: 0 !important;
+  border-radius: 8px;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  transition: color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.tab-btn.active {
+  color: #182033;
+  background: linear-gradient(135deg, #ffe28a, #eeb943);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+.tab-btn:not(.active):hover { color: #fff; background: rgba(255, 255, 255, 0.045); }
+.field { margin-bottom: 17px; }
+.field label {
+  gap: 7px;
+  margin-bottom: 7px;
+  color: #b7c3dc;
+  font-size: 10px;
+  letter-spacing: 0.11em;
+}
+.field input, .field select {
+  min-height: 48px;
+  padding: 11px 42px;
+  color: #eef2ff;
+  background-color: rgba(7, 14, 30, 0.72);
+  border: 1px solid rgba(157, 177, 220, 0.2);
+  border-radius: 9px;
+  font-size: 14px;
+  letter-spacing: 0.015em;
+  transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+}
+.field input::placeholder { color: #7887a5; }
+.field input:focus, .field select:focus {
+  color: #fff;
+  background-color: #0b1731;
+  border-color: rgba(245, 200, 75, 0.7);
+  box-shadow: 0 0 0 3px rgba(245, 200, 75, 0.1);
+}
+.field select {
+  padding-right: 42px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--gold) 50%),
+    linear-gradient(135deg, var(--gold) 50%, transparent 50%);
+  background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+}
+.field select option { color: #eef2ff; background: #0b142a; }
+.input-icon { left: 14px; color: #91a2c2; font-size: 14px; }
+.pw-wrap input { padding-right: 46px; }
+.pw-toggle {
+  right: 13px;
+  color: #91a2c2;
+  border-radius: 6px;
+  transition: color 0.16s ease;
+}
+.pw-toggle:hover, .pw-toggle:focus-visible { color: var(--gold-light); }
+.pw-toggle:focus-visible { outline: 2px solid var(--gold-light); outline-offset: 3px; }
+.strength-row { gap: 4px; margin-top: 8px; }
+.s-seg { height: 4px; border-radius: 999px; background: rgba(157, 177, 220, 0.16); }
+.s-label { color: #a7b3cd; font-size: 11px; }
+.password-hint { color: #9eacc7; font-size: 11px; line-height: 1.5; }
+.forgot-row { margin: -5px 0 18px; }
+.forgot-link {
+  color: #aebbd3;
+  font-size: 12px;
+  letter-spacing: 0.015em;
+  transition: color 0.16s ease;
+}
+.forgot-link:hover { color: var(--gold-light); }
+.btn-submit {
+  min-height: 48px;
+  padding: 11px 16px;
+  color: #182033;
+  background: linear-gradient(135deg, #ffe28a, #eeb943);
+  border: 1px solid rgba(255, 236, 171, 0.78);
+  border-radius: 10px;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24), 0 0 20px rgba(245, 200, 75, 0.12);
+  font-family: 'Outfit', sans-serif;
+  font-size: 12px;
+  letter-spacing: 0.1em;
+  transition: filter 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+}
+.btn-submit:hover {
+  background: linear-gradient(135deg, #ffebaa, #f3c75e);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3), 0 0 26px rgba(245, 200, 75, 0.2);
+  filter: brightness(1.03);
+  transform: translateY(-1px);
+}
+.btn-submit:active { transform: translateY(0); }
+.btn-submit:focus-visible, .tab-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+.btn-submit:disabled { opacity: 0.65; cursor: wait; }
+.card-footer {
+  margin-top: 18px;
+  color: #9eacc7;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.card-footer a { color: #f5d875; }
+.card-footer a:hover { color: #ffe9a8; }
+
+@media (max-width: 480px) {
+  body { padding: 14px 10px; }
+  body[data-active-form="registerForm"],
+  body[data-active-form="forgotForm"],
+  body[data-active-form="resetForm"] { place-items: start center; }
+  .card-wrap { width: 100%; max-width: 440px; padding: 0; }
+  .card { padding: 24px 20px; border-radius: 16px; }
+  .crest-title { font-size: 21px; }
+  .crest-sub { margin-bottom: 16px; font-size: 10px; }
+  .divider { margin-bottom: 16px; }
+  .tabs { margin-bottom: 16px; }
+  .field input, .field select { min-height: 46px; padding-left: 38px; font-size: 14px; }
+  .field select { padding-right: 40px; }
+  .input-icon { left: 12px; }
+  .pw-wrap input { padding-right: 42px; }
+  .pw-toggle { right: 11px; }
+}
+@media (max-width: 360px) {
+  body { padding: 10px 8px; }
+  .card { padding: 21px 16px; }
+  .crest-title { font-size: 19px; }
+  .field label { font-size: 9px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+  .bat-wrap, .bat-sprite, .ember { animation: none !important; }
 }
 </style>
 </head>

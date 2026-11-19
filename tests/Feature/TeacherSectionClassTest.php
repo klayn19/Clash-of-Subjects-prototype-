@@ -74,10 +74,49 @@ class TeacherSectionClassTest extends TestCase
             $table->string('answer');
             $table->timestamps();
         });
+
+        Schema::create('assessment_timer_settings', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('class_id');
+            $table->string('subject', 100);
+            $table->string('type', 10);
+            $table->unsignedTinyInteger('quarter');
+            $table->unsignedInteger('sequence_number');
+            $table->unsignedSmallInteger('time_limit_minutes');
+            $table->timestamps();
+            $table->unique(['class_id', 'subject', 'type', 'quarter', 'sequence_number']);
+        });
+
+        Schema::create('quizbee_attempts', function (Blueprint $table) {
+            $table->uuid('id')->primary();
+            $table->unsignedBigInteger('student_id');
+            $table->timestamp('started_at');
+            $table->timestamp('completed_at')->nullable();
+            $table->timestamp('email_sent_at')->nullable();
+            $table->timestamps();
+        });
+
+        Schema::create('quizbee_attempt_questions', function (Blueprint $table) {
+            $table->id();
+            $table->uuid('attempt_id');
+            $table->unsignedBigInteger('question_id');
+            $table->string('subject', 100);
+            $table->text('question');
+            $table->string('correct_answer_key', 20);
+            $table->text('correct_answer_text');
+            $table->string('student_answer_key', 20)->nullable();
+            $table->text('student_answer_text')->nullable();
+            $table->boolean('is_correct')->nullable();
+            $table->timestamp('answered_at')->nullable();
+            $table->timestamps();
+        });
     }
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('quizbee_attempt_questions');
+        Schema::dropIfExists('quizbee_attempts');
+        Schema::dropIfExists('assessment_timer_settings');
         Schema::dropIfExists('questions');
         Schema::dropIfExists('class_students');
         Schema::dropIfExists('classes');
@@ -399,6 +438,68 @@ class TeacherSectionClassTest extends TestCase
             ->assertDontSee('Other teacher private question');
     }
 
+    public function test_teacher_question_review_shows_latest_quizbee_answer_counts_per_student(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'answer.counts@example.test');
+        DB::table('users')->where('id', $teacherId)->update(['subject' => 'math']);
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+        $correctStudentId = $this->createUser('student', 'Grade 7 - Rizal', 'correct.student@example.test');
+        $incorrectStudentId = $this->createUser('student', 'Grade 7 - Rizal', 'incorrect.student@example.test');
+        $questionId = DB::table('questions')->insertGetId([
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'quizbee',
+            'quarter' => 1,
+            'sequence_number' => 1,
+            'question' => 'What is 2 + 2?',
+            'choice_a' => '3',
+            'choice_b' => '4',
+            'choice_c' => '5',
+            'choice_d' => '6',
+            'answer' => 'B',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        foreach ([
+            [$correctStudentId, false],
+            [$correctStudentId, true],
+            [$incorrectStudentId, false],
+        ] as [$studentId, $isCorrect]) {
+            $attemptId = (string) \Illuminate\Support\Str::uuid();
+            DB::table('quizbee_attempts')->insert([
+                'id' => $attemptId,
+                'student_id' => $studentId,
+                'started_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('quizbee_attempt_questions')->insert([
+                'attempt_id' => $attemptId,
+                'question_id' => $questionId,
+                'subject' => 'math',
+                'question' => 'What is 2 + 2?',
+                'correct_answer_key' => 'B',
+                'correct_answer_text' => '4',
+                'student_answer_key' => $isCorrect ? 'B' : 'A',
+                'student_answer_text' => $isCorrect ? '4' : '3',
+                'is_correct' => $isCorrect,
+                'answered_at' => now(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->get('/teacher/dashboard')
+            ->assertOk()
+            ->assertSee('data-correct-students="1"', false)
+            ->assertSee('data-incorrect-students="1"', false)
+            ->assertSee('data-answered-students="2"', false);
+    }
+
     public function test_teacher_can_delete_a_question_from_their_submitted_questions(): void
     {
         $teacherId = $this->createUser('teacher', null, 'question.deleter@example.test');
@@ -553,6 +654,163 @@ class TeacherSectionClassTest extends TestCase
             ->assertJsonPath('success', false);
 
         $this->assertDatabaseHas('questions', ['question' => 'Private set question?']);
+    }
+
+    public function test_teacher_can_save_and_load_a_timer_for_the_selected_assessment(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'timer.teacher@example.test');
+        DB::table('users')->where('id', $teacherId)->update(['subject' => 'math']);
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+        $otherTeacherId = $this->createUser('teacher', null, 'other.timer.teacher@example.test');
+        $otherClassId = $this->createClass($otherTeacherId, 'Grade 8 - Bonifacio');
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->postJson('/backend/save_assessment_timer', [
+            'class_ids' => [$classId],
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+            'time_limit_minutes' => 10,
+        ])->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('time_limit_minutes', 10);
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->getJson('/backend/get_assessment_timer?class_ids%5B%5D=' . $classId . '&subject=math&type=exam&quarter=2&sequence_number=3')
+            ->assertOk()
+            ->assertJsonPath('time_limit_minutes', 10)
+            ->assertJsonPath('mixed', false);
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->getJson('/backend/get_assessment_timer?class_ids%5B%5D=' . $classId . '&subject=math&type=exam&quarter=1&sequence_number=3')
+            ->assertOk()
+            ->assertJsonPath('time_limit_minutes', null)
+            ->assertJsonPath('mixed', false);
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->postJson('/backend/save_assessment_timer', [
+            'class_ids' => [$classId],
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+            'time_limit_minutes' => 15,
+        ])->assertOk()
+            ->assertJsonPath('time_limit_minutes', 15);
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->postJson('/backend/save_assessment_timer', [
+            'class_ids' => [$classId],
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+            'time_limit_minutes' => 61,
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors('time_limit_minutes');
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->postJson('/backend/save_assessment_timer', [
+            'class_ids' => [$otherClassId],
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+            'time_limit_minutes' => 15,
+        ])->assertNotFound();
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->postJson('/backend/save_assessment_timer', [
+            'class_ids' => [$classId],
+            'subject' => 'science',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+            'time_limit_minutes' => 15,
+        ])->assertForbidden();
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->postJson('/backend/save_assessment_timer', [
+            'class_ids' => [$classId],
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+            'time_limit_minutes' => 0,
+        ])->assertOk()
+            ->assertJsonPath('time_limit_minutes', 0);
+
+        $this->assertDatabaseMissing('assessment_timer_settings', [
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+        ]);
+
+    }
+
+    public function test_student_question_response_includes_the_saved_per_question_timer(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'timer.question.teacher@example.test');
+        DB::table('users')->where('id', $teacherId)->update(['subject' => 'math']);
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+        $studentId = $this->createUser('student', 'Grade 7 - Rizal', 'timer.student@example.test');
+        DB::table('class_students')->insert([
+            'class_id' => $classId,
+            'student_id' => $studentId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('questions')->insert([
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+            'question' => 'What is 2 + 2?',
+            'choice_a' => '3',
+            'choice_b' => '4',
+            'choice_c' => '5',
+            'choice_d' => '6',
+            'answer' => 'B',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('assessment_timer_settings')->insert([
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 2,
+            'sequence_number' => 3,
+            'time_limit_minutes' => 10,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->getJson('/api/get_question?class_id=' . $classId . '&subject=math&type=exam&quarter=2&sequence_number=3')
+            ->assertOk()
+            ->assertJsonPath('time_limit_seconds', 600);
     }
 
     public function test_registration_rejects_names_with_digits_and_weak_passwords(): void

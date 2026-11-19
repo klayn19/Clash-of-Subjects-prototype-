@@ -25,6 +25,12 @@ class StudentController extends Controller
         $multiplayerWins = (int) DB::table('users')
             ->where('id', $studentId)
             ->value('multiplayer_wins');
+        $multiplayerHistory = DB::table('multiplayer_match_history')
+            ->where('student_id', $studentId)
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(10)
+            ->get(['result', 'created_at']);
         $leaderboardClasses = DB::table('class_students')
             ->join('classes', 'class_students.class_id', '=', 'classes.id')
             ->where('class_students.student_id', $studentId)
@@ -57,16 +63,6 @@ class StudentController extends Controller
             ->orderByDesc('id')
             ->paginate(15, ['*'], 'grades_page')
             ->appends(array_merge($request->except('grades_page'), ['section' => 'grades']));
-
-        $bestSubjectScores = [];
-        foreach (['english', 'math', 'science'] as $subject) {
-            $bestSubjectScores[$subject] = (clone $scoreQuery)
-                ->where('subject', $subject)
-                ->orderByDesc('percent')
-                ->orderByDesc('created_at')
-                ->orderByDesc('id')
-                ->first();
-        }
 
         // Fetch notes from teachers
         $notesQuery = DB::table('student_notes')
@@ -113,7 +109,7 @@ class StudentController extends Controller
                 ->groupBy('id');
         }
 
-        return view('student.dashboard', compact('scores', 'notes', 'notificationNotes', 'unreadNotes', 'bestSubjectScores', 'multiplayerWins', 'leaderboardClasses', 'quizbeeAttempts', 'quizbeeHistoryAvailable', 'activeSection', 'gradeSubjects', 'selectedGradeSubject', 'selectedGradeType', 'studentProfile'));
+        return view('student.dashboard', compact('scores', 'notes', 'notificationNotes', 'unreadNotes', 'multiplayerWins', 'multiplayerHistory', 'leaderboardClasses', 'quizbeeAttempts', 'quizbeeHistoryAvailable', 'activeSection', 'gradeSubjects', 'selectedGradeSubject', 'selectedGradeType', 'studentProfile'));
     }
 
     public function recordQuizbeeAnswer(Request $request)

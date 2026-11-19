@@ -56,10 +56,23 @@ class TeacherQuestionCsvUploadTest extends TestCase
             $table->string('answer');
             $table->timestamps();
         });
+
+        Schema::create('assessment_timer_settings', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('class_id');
+            $table->string('subject', 100);
+            $table->string('type', 10);
+            $table->unsignedTinyInteger('quarter');
+            $table->unsignedInteger('sequence_number');
+            $table->unsignedSmallInteger('time_limit_minutes');
+            $table->timestamps();
+            $table->unique(['class_id', 'subject', 'type', 'quarter', 'sequence_number']);
+        });
     }
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('assessment_timer_settings');
         Schema::dropIfExists('questions');
         Schema::dropIfExists('class_students');
         Schema::dropIfExists('classes');

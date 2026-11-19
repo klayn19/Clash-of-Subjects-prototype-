@@ -17,7 +17,6 @@
     /* ===== RESET & BASE ===== */
     *, *::before, *::after {
       box-sizing: border-box; margin: 0; padding: 0;
-      image-rendering: pixelated;
     }
 
     :root {
@@ -52,11 +51,6 @@
         linear-gradient(135deg, #080b1b 0%, #111a35 52%, #090d1e 100%);
       background-size: cover;
       background-repeat: no-repeat;
-    }
-
-    /* pixel cursor */
-    * {
-      cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16'%3E%3Crect x='0' y='0' width='4' height='4' fill='%23f0a000'/%3E%3Crect x='0' y='4' width='4' height='4' fill='%23f0a000'/%3E%3Crect x='0' y='8' width='4' height='4' fill='%23f0a000'/%3E%3Crect x='4' y='4' width='4' height='4' fill='%23f0a000'/%3E%3Crect x='8' y='8' width='4' height='4' fill='%23f0a000'/%3E%3C/svg%3E") 0 0, default;
     }
 
     /* ===== SCANLINES & VIGNETTE ===== */
@@ -417,7 +411,18 @@
     .question-review-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .question-review-choice { padding: 8px 10px; background: var(--blue-deep); border: 1px solid var(--blue-mid); color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
     .question-review-choice.is-answer { border-color: var(--green); color: #8df0b2; }
+    .question-answer-overview { display: flex; align-items: center; gap: 18px; margin-top: 14px; padding: 14px; background: var(--blue-deep); border: 1px solid var(--blue-mid); }
+    .question-answer-donut { display: grid; width: 76px; height: 76px; flex: 0 0 76px; place-items: center; border-radius: 50%; background: conic-gradient(var(--green) var(--correct-rate), #c0392b 0); }
+    .question-answer-donut.is-empty { background: var(--blue-mid); }
+    .question-answer-donut::before { content: ''; grid-area: 1 / 1; width: 52px; height: 52px; border-radius: 50%; background: var(--blue-deep); }
+    .question-answer-donut span { z-index: 1; grid-area: 1 / 1; color: var(--gold); font-size: 15px; font-weight: 700; }
+    .question-answer-summary { display: flex; flex-wrap: wrap; gap: 8px 18px; color: #fff; font-size: 12px; }
+    .question-answer-summary strong { margin-left: 4px; font-size: 14px; }
+    .question-answer-correct { color: #8df0b2; }
+    .question-answer-incorrect { color: #ff8e83; }
+    .question-answer-empty { margin-top: 14px; padding: 12px; color: var(--text-muted); background: var(--blue-deep); border: 1px solid var(--blue-mid); font-size: 12px; }
     @media (max-width: 600px) { .question-review-choices { grid-template-columns: 1fr; } }
+    @media (max-width: 420px) { .question-answer-overview { gap: 12px; padding: 10px; } .question-answer-donut { width: 64px; height: 64px; flex-basis: 64px; } .question-answer-donut::before { width: 44px; height: 44px; } }
     .class-card .add-class {
       font-size: 36px;
       color: var(--gold);
@@ -1068,10 +1073,6 @@
       .question-preview-header { flex-direction: column; }
       .question-preview-list { grid-template-columns: 1fr; }
     }
-    *, *::before, *::after {
-      box-shadow: none !important;
-      text-shadow: none !important;
-    }
     #leaderboardSubject:focus-visible,
     #analyticsClass:focus-visible {
       border-color: var(--gold);
@@ -1105,6 +1106,417 @@
     }
     .leaderboard-load-button:active { transform: translateY(1px); }
     .leaderboard-load-button:disabled { opacity: 0.65; cursor: wait; }
+
+    /* ===== SHARED DASHBOARD DESIGN SYSTEM ===== */
+    :root {
+      --gold: #f5c84b;
+      --gold-dim: #806422;
+      --gold-light: #ffe28a;
+      --blue-dark: #0c142b;
+      --blue-mid: #2a385d;
+      --blue-deep: #091126;
+      --blue-ui: #172443;
+      --text-dim: #eef2ff;
+      --text-muted: #a7b3cd;
+      --red: #d65b64;
+      --green: #42c98b;
+      --surface: rgba(15, 25, 50, 0.94);
+      --surface-soft: rgba(25, 39, 72, 0.72);
+      --line: rgba(157, 177, 220, 0.16);
+      --radius-lg: 18px;
+      --radius-md: 12px;
+    }
+    html, body { color: #eef2ff; }
+    body { background: #080e1f; }
+    .dashboard-background {
+      background:
+        radial-gradient(ellipse at 12% 8%, rgba(116, 72, 201, 0.2), transparent 38%),
+        radial-gradient(ellipse at 92% 18%, rgba(19, 151, 145, 0.14), transparent 36%),
+        radial-gradient(ellipse at 55% 100%, rgba(34, 79, 170, 0.2), transparent 44%),
+        linear-gradient(135deg, #080e1f 0%, #111d39 55%, #090f20 100%);
+    }
+    button, a, select, summary { -webkit-tap-highlight-color: transparent; }
+    :focus-visible { outline: 2px solid var(--gold-light); outline-offset: 3px; }
+    .topbar {
+      padding: 14px clamp(16px, 3vw, 36px);
+      background: rgba(10, 18, 38, 0.94);
+      border-bottom: 1px solid var(--line);
+      box-shadow: 0 8px 28px rgba(0, 0, 0, 0.24);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+    .topbar::before { height: 1px; opacity: 0.7; }
+    .topbar-title { color: var(--gold-light); text-shadow: none; font-size: 15px; letter-spacing: 0.08em; }
+    .topbar-subtitle { color: var(--text-muted); font-size: 11px; letter-spacing: 0.12em; }
+    .topbar-gems { display: none; }
+    .topbar-actions { gap: 8px; }
+    .manual-help-btn, .teacher-profile, .hamburger, .sidebar-close-btn {
+      border-radius: 10px;
+    }
+    .manual-help-btn {
+      width: 40px;
+      height: 40px;
+      color: #f4d576;
+      background: rgba(245, 200, 75, 0.08);
+      border: 1px solid rgba(245, 200, 75, 0.25);
+      font-size: 17px;
+      transition: color 0.16s ease, background 0.16s ease, transform 0.16s ease;
+    }
+    .manual-help-btn:hover, .manual-help-btn:focus-visible {
+      color: #10182d;
+      background: var(--gold-light);
+      outline: none;
+      transform: translateY(-1px);
+    }
+    .teacher-profile {
+      min-height: 42px;
+      padding: 4px 12px 4px 5px;
+      background: rgba(255, 255, 255, 0.035);
+      border: 1px solid var(--line);
+    }
+    .teacher-profile-avatar {
+      color: #10182d;
+      background: linear-gradient(145deg, #ffe28a, #e9a92e);
+    }
+    .teacher-profile-name { color: #eff3ff; }
+    .teacher-profile-role { color: #98a7c3; }
+    .logout-btn {
+      padding: 9px 14px;
+      color: #f0c4c6;
+      background: rgba(214, 91, 100, 0.1);
+      border: 1px solid rgba(214, 91, 100, 0.28);
+      border-radius: 9px;
+      box-shadow: none;
+      font-size: 10px;
+      transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease;
+    }
+    .logout-btn:hover {
+      color: #fff;
+      background: rgba(214, 91, 100, 0.26);
+      border-color: rgba(214, 91, 100, 0.55);
+      box-shadow: none;
+      transform: translateY(-1px);
+    }
+    .logout-btn:active { transform: none; box-shadow: none; }
+
+    .sidebar {
+      width: 220px;
+      padding: 18px 12px;
+      gap: 5px;
+      background: rgba(10, 18, 38, 0.88);
+      border-right: 1px solid var(--line);
+      box-shadow: none;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+    }
+    .sidebar::after { opacity: 0.32; }
+    .nav-btn {
+      min-height: 46px;
+      padding: 12px 14px;
+      border: 1px solid transparent;
+      border-left: 1px solid transparent;
+      border-radius: 10px;
+      color: #b7c2d9;
+      font-size: 12px;
+      letter-spacing: 0.045em;
+      line-height: 1.4;
+      transition: color 0.16s ease, background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+    .nav-btn i { width: 18px; margin-right: 8px; color: #8594b2; text-align: center; }
+    .nav-btn:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.045);
+      border-color: var(--line);
+      transform: translateX(2px);
+    }
+    .nav-btn.active {
+      color: var(--gold-light);
+      background: linear-gradient(100deg, rgba(245, 200, 75, 0.13), rgba(245, 200, 75, 0.035));
+      border-color: rgba(245, 200, 75, 0.18);
+      box-shadow: inset 3px 0 0 var(--gold);
+    }
+    .nav-btn.active i { color: var(--gold-light); }
+    .nav-divider { height: 1px; margin: 7px 10px; background: var(--line); }
+    .main { padding: clamp(18px, 3vw, 36px); scrollbar-color: #39496e transparent; }
+    .section { max-width: 1440px; margin: 0 auto; }
+    .panel {
+      padding: clamp(18px, 2.4vw, 28px);
+      margin-bottom: 20px;
+      background: linear-gradient(145deg, rgba(17, 29, 57, 0.96), rgba(12, 21, 43, 0.96));
+      border: 1px solid var(--line);
+      border-radius: var(--radius-lg);
+      box-shadow: 0 16px 38px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.025);
+    }
+    .panel::before, .panel::after, .panel .corner-bl, .panel .corner-br { display: none; }
+    .panel-title {
+      padding-bottom: 15px;
+      margin-bottom: 20px;
+      color: #f8d879;
+      text-shadow: none;
+      font-family: 'Outfit', sans-serif;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.055em;
+    }
+    .panel-title::after { height: 1px; background: linear-gradient(90deg, rgba(245, 200, 75, 0.62), var(--line) 55%, transparent); }
+
+    .class-grid { gap: 14px; }
+    .class-card {
+      padding: 20px 14px;
+      background: linear-gradient(145deg, rgba(28, 44, 80, 0.92), rgba(15, 26, 52, 0.96));
+      border: 1px solid rgba(157, 177, 220, 0.2);
+      border-radius: 15px;
+      box-shadow: 0 9px 22px rgba(0, 0, 0, 0.18);
+      transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+    }
+    .class-card::after { display: none; }
+    .class-card:hover {
+      background: linear-gradient(145deg, rgba(41, 61, 105, 0.98), rgba(18, 32, 63, 0.98));
+      border-color: rgba(245, 200, 75, 0.48);
+      box-shadow: 0 14px 28px rgba(0, 0, 0, 0.28);
+      transform: translateY(-3px);
+    }
+    .class-card:active { transform: translateY(-1px); box-shadow: 0 8px 18px rgba(0, 0, 0, 0.2); }
+    .class-circle {
+      color: var(--gold-light);
+      background: radial-gradient(circle at 30% 20%, #263c68, #0d1731 72%);
+      border: 2px solid rgba(245, 200, 75, 0.65);
+      box-shadow: 0 0 0 5px rgba(245, 200, 75, 0.06);
+      text-shadow: none;
+    }
+    .class-label { color: #a7b3cd; }
+    .question-block, .question-preview, .question-review-card, .question-preview-item {
+      background: rgba(9, 17, 38, 0.56);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      box-shadow: none;
+    }
+    .question-block { padding: 18px; }
+    .question-block::before { height: 1px; }
+    .question-preview { padding: 16px; }
+    .question-preview-header { border-color: var(--line); }
+    .question-preview-title, .question-review-tag, .q-number { color: #f2d579; text-shadow: none; }
+    .question-preview-count, .question-preview-meta span, .question-preview-choice,
+    .question-review-tag, .question-review-choice, .question-answer-overview,
+    .question-answer-empty {
+      background: rgba(23, 36, 67, 0.72);
+      border-color: var(--line);
+      border-radius: 8px;
+    }
+    .question-preview-item:hover, .question-preview-item:focus-visible,
+    .question-preview-item.is-editing { border-color: rgba(245, 200, 75, 0.58); box-shadow: 0 0 0 3px rgba(245, 200, 75, 0.08); }
+    .question-review-choice.is-answer { border-color: rgba(66, 201, 139, 0.48); color: #8ce2b5; }
+    .question-class-picker, .section-choice-list {
+      padding: 10px;
+      background: rgba(7, 14, 30, 0.55);
+      border: 1px solid var(--line);
+      border-radius: 10px;
+    }
+    .question-class-option, .section-choice { border-color: var(--line); border-radius: 7px; }
+    .question-class-option:hover, .section-choice:hover { background: rgba(255, 255, 255, 0.035); }
+
+    .pixel-table { border-collapse: separate; border-spacing: 0; font-size: 14px; }
+    .pixel-table th, .pixel-table td { border: 0; border-bottom: 1px solid var(--line); padding: 13px 15px; }
+    .pixel-table th {
+      color: #c9d4eb;
+      background: rgba(7, 14, 30, 0.72);
+      text-shadow: none;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.11em;
+      white-space: nowrap;
+    }
+    .pixel-table th:first-child { border-radius: 9px 0 0 0; }
+    .pixel-table th:last-child { border-radius: 0 9px 0 0; }
+    .pixel-table td { color: #dbe3f4; }
+    .pixel-table tr:nth-child(even) td { background: rgba(255, 255, 255, 0.018); }
+    .pixel-table tr:hover td { background: rgba(245, 200, 75, 0.045); }
+    .leaderboard-rank-gold td, .leaderboard-rank-silver td, .leaderboard-rank-bronze td { border-top: 1px solid currentColor; border-bottom: 1px solid currentColor; }
+    .leaderboard-rank-gold td { color: #f5d875; }
+    .leaderboard-rank-silver td { color: #d5deef; }
+    .leaderboard-rank-bronze td { color: #d89d6a; }
+    .table-scroll { border-color: var(--line) !important; border-radius: 10px; }
+
+    .filter-row {
+      gap: 12px;
+      padding: 14px;
+      background: rgba(7, 14, 30, 0.42);
+      border: 1px solid var(--line);
+      border-radius: 11px;
+    }
+    .filter-label, .field-label { color: #bac6df; font-size: 10px; letter-spacing: 0.1em; }
+    .pixel-input, .pixel-select, .pixel-textarea {
+      padding: 11px 13px;
+      color: #eef2ff;
+      background-color: #0b142a;
+      border: 1px solid rgba(157, 177, 220, 0.22);
+      border-radius: 9px;
+      font-size: 14px;
+      letter-spacing: 0.015em;
+      transition: border-color 0.16s ease, background 0.16s ease, box-shadow 0.16s ease;
+    }
+    .pixel-input:focus, .pixel-select:focus, .pixel-textarea:focus {
+      border-color: rgba(245, 200, 75, 0.65);
+      background-color: #0d1832;
+      box-shadow: 0 0 0 3px rgba(245, 200, 75, 0.08);
+    }
+    .pixel-input::placeholder, .pixel-textarea::placeholder { color: #71809f; }
+    .pixel-select option { background: #0b142a; }
+    .pixel-select {
+      padding-right: 40px;
+      background-position: calc(100% - 17px) 50%, calc(100% - 12px) 50%;
+      background-size: 5px 5px, 5px 5px;
+      background-repeat: no-repeat;
+    }
+    .pixel-btn {
+      padding: 10px 15px;
+      color: #171d2d;
+      background: linear-gradient(135deg, #ffe28a, #eeb943);
+      border: 1px solid rgba(255, 236, 171, 0.72);
+      border-radius: 9px;
+      box-shadow: 0 5px 13px rgba(0, 0, 0, 0.18);
+      font-size: 10px;
+      letter-spacing: 0.065em;
+      transition: filter 0.16s ease, transform 0.16s ease, background 0.16s ease;
+    }
+    .pixel-btn:hover:not(:disabled) {
+      background: linear-gradient(135deg, #ffebaa, #f3c75e);
+      box-shadow: 0 7px 16px rgba(0, 0, 0, 0.24);
+      filter: brightness(1.04);
+      transform: translateY(-1px);
+    }
+    .pixel-btn:active:not(:disabled) { transform: translateY(0); box-shadow: 0 3px 8px rgba(0, 0, 0, 0.2); }
+    .pixel-btn-outline, .btn-outline {
+      color: #e8d18c;
+      background: rgba(245, 200, 75, 0.08);
+      border: 1px solid rgba(245, 200, 75, 0.32);
+      box-shadow: none;
+    }
+    .pixel-btn-outline:hover:not(:disabled), .btn-outline:hover:not(:disabled) {
+      color: #fff;
+      background: rgba(245, 200, 75, 0.16);
+      box-shadow: none;
+    }
+    .pixel-btn-red, .btn-red, .teacher-delete-btn, .section-action-btn--delete {
+      color: #ffdfe0;
+      background: rgba(214, 91, 100, 0.16);
+      border: 1px solid rgba(214, 91, 100, 0.38);
+      box-shadow: none;
+    }
+    .pixel-btn-red:hover:not(:disabled), .btn-red:hover:not(:disabled),
+    .teacher-delete-btn:hover:not(:disabled), .section-action-btn--delete:hover:not(:disabled) {
+      color: #fff;
+      background: rgba(214, 91, 100, 0.3);
+      box-shadow: none;
+    }
+    .btn-green, .student-action-btn--grades, .section-action-btn--edit {
+      color: #c7f5de;
+      background: rgba(39, 174, 96, 0.16);
+      border: 1px solid rgba(66, 201, 139, 0.35);
+      box-shadow: none;
+    }
+    .btn-green:hover:not(:disabled), .student-action-btn--grades:hover:not(:disabled),
+    .section-action-btn--edit:hover:not(:disabled) { background: rgba(39, 174, 96, 0.28); box-shadow: none; }
+    .btn-sm { font-size: 9px; }
+    .pixel-btn:disabled { box-shadow: none; }
+    .counter-box, .question-preview-meta span, .question-preview-count,
+    .subject-best-chip, .question-review-tag {
+      border-radius: 999px;
+    }
+    .counter-box { padding: 8px 13px; background: rgba(245, 200, 75, 0.08); border: 1px solid rgba(245, 200, 75, 0.25); box-shadow: none; }
+    .badge, .grade-badge, .student-verification-badge {
+      border-radius: 999px;
+      box-shadow: none;
+      font-size: 10px;
+    }
+    .badge-green, .grade-a, .grade-b, .grade-green {
+      color: #7ce2ac; background: rgba(39, 174, 96, 0.14); border-color: rgba(66, 201, 139, 0.3);
+    }
+    .badge-gold, .badge-yellow, .grade-c, .grade-yellow {
+      color: #f8dc82; background: rgba(240, 192, 48, 0.13); border-color: rgba(245, 200, 75, 0.3);
+    }
+    .badge-blue { color: #a9c8ff; background: rgba(75, 125, 215, 0.13); border-color: rgba(126, 167, 240, 0.24); }
+    .badge-red, .grade-d, .grade-f, .grade-red { color: #ff9a9f; background: rgba(192, 57, 43, 0.14); border-color: rgba(214, 91, 100, 0.3); }
+    .grade-none { color: #a7b3cd; border-color: var(--line); border-radius: 999px; }
+    .prog-wrap { height: 8px; overflow: hidden; background: #091126; border: 1px solid var(--line); border-radius: 999px; }
+    .prog-fill { border-radius: inherit; }
+    .student-verification-badge { border-width: 1px; }
+    .student-verification-badge--verified { color: #7ce2ac; border-color: rgba(66, 201, 139, 0.34); background: rgba(39, 174, 96, 0.14); }
+    .student-verification-badge--unverified { color: #ffabb0; border-color: rgba(214, 91, 100, 0.34); background: rgba(192, 57, 43, 0.14); }
+    .student-action-btn.student-email-btn { color: #ffdfe0; background: rgba(214, 91, 100, 0.16); border-color: rgba(214, 91, 100, 0.38); box-shadow: none; }
+    .student-action-btn.student-email-btn:hover:not(:disabled) { background: rgba(214, 91, 100, 0.3); box-shadow: none; }
+    .student-action-btn:disabled { box-shadow: none; }
+    .subject-best-chip { padding: 5px 8px; background: rgba(7, 14, 30, 0.55); border-color: var(--line); }
+    .subject-best-chip.is-earned { color: var(--gold-light); border-color: rgba(245, 200, 75, 0.36); }
+    .student-pagination { color: #a7b3cd; }
+    .student-pagination .pixel-btn { padding: 8px 12px; }
+
+    .question-review-details {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .question-answer-donut { box-shadow: 0 0 0 5px rgba(255, 255, 255, 0.035); }
+    .modal-overlay { background: rgba(3, 8, 20, 0.76); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); }
+    .modal-box, .manual-dialog {
+      background: #101b36;
+      border: 1px solid rgba(245, 200, 75, 0.4);
+      border-radius: 16px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.52);
+    }
+    .modal-box::before, .modal-box .mc { display: none; }
+    .modal-title { color: #f8d879; text-shadow: none; border-color: var(--line); }
+    .modal-title::after { height: 1px; background: linear-gradient(90deg, rgba(245, 200, 75, 0.62), transparent); }
+    .teacher-card {
+      background: linear-gradient(135deg, rgba(28, 43, 77, 0.58), rgba(9, 16, 34, 0.78));
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .teacher-avatar { color: var(--gold-light); background: rgba(245, 200, 75, 0.1); border: 1px solid rgba(245, 200, 75, 0.28); border-radius: 50%; }
+    .teacher-name { color: #eff3ff; }
+    .teacher-email, .teacher-assignment-sections { color: #9eacc7; }
+    ::-webkit-scrollbar-track { background: #091126; }
+    ::-webkit-scrollbar-thumb { background: #39496e; border: 2px solid #0c142b; border-radius: 999px; }
+
+    @media (max-width: 768px) {
+      .sidebar {
+        padding: 0 0 20px !important;
+        background: rgba(10, 18, 38, 0.98);
+        border-right: 1px solid var(--line);
+        box-shadow: 18px 0 45px rgba(0, 0, 0, 0.42);
+      }
+      .sidebar-mobile-header { border-color: var(--line); background: #0a1226; }
+      .main { padding: 16px; }
+      .panel { padding: 20px; }
+      .filter-row { flex-direction: column; align-items: stretch; }
+      .filter-row select, .filter-row input, .filter-row button { width: 100% !important; max-width: 100%; }
+      .pixel-table { min-width: 650px; }
+      .pixel-table th, .pixel-table td { padding: 10px 12px; }
+      .question-preview-list { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 540px) {
+      .topbar { padding: 9px 12px; flex-wrap: nowrap; gap: 8px; }
+      .topbar-brand { min-width: 0; gap: 8px; }
+      .topbar-brand > div:last-child { min-width: 0; }
+      .topbar-title { overflow: hidden; font-size: 11px; letter-spacing: 0.035em; text-overflow: ellipsis; white-space: nowrap; }
+      .topbar-actions { gap: 5px; }
+      .teacher-profile { min-height: 36px; padding: 3px; }
+      .teacher-profile-avatar { width: 28px; height: 28px; }
+      .teacher-profile-copy { display: none; }
+      .logout-btn { padding: 8px 9px; font-size: 9px; letter-spacing: 0.04em; }
+      .main { padding: 12px; }
+      .panel { padding: 17px 14px; margin-bottom: 14px; border-radius: 14px; }
+      .panel-title { padding-bottom: 12px; margin-bottom: 16px; font-size: 14px; }
+      .class-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .class-card { padding: 14px 8px; }
+      .class-circle { width: 68px; height: 68px; font-size: 11px; }
+      .question-preview { padding: 13px 10px; }
+      .question-preview-header { flex-direction: column; }
+      .student-pagination { align-items: flex-start; flex-direction: column; }
+      .modal-box { padding: 20px 16px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; }
+    }
   </style>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
 </head>
@@ -1410,6 +1822,32 @@
                     </div>
                   @endforeach
                 </div>
+                @if($reviewType === 'quizbee')
+                  @php
+                    $correctStudentCount = $submittedQuestion->correct_student_count;
+                    $incorrectStudentCount = $submittedQuestion->incorrect_student_count;
+                    $answeredStudentCount = $submittedQuestion->answered_student_count;
+                    $correctRate = $answeredStudentCount > 0
+                      ? round(($correctStudentCount / $answeredStudentCount) * 100)
+                      : 0;
+                  @endphp
+                  <div class="question-answer-overview"
+                    data-correct-students="{{ $correctStudentCount }}"
+                    data-incorrect-students="{{ $incorrectStudentCount }}"
+                    data-answered-students="{{ $answeredStudentCount }}">
+                    <div class="question-answer-donut {{ $answeredStudentCount === 0 ? 'is-empty' : '' }}" style="--correct-rate: {{ $correctRate }}%;" role="img"
+                      aria-label="{{ $answeredStudentCount > 0 ? $correctStudentCount . ' of ' . $answeredStudentCount . ' students answered correctly' : 'No answers recorded yet' }}">
+                      <span>{{ $answeredStudentCount > 0 ? $correctRate . '%' : '—' }}</span>
+                    </div>
+                    <div class="question-answer-summary">
+                      <span class="question-answer-correct">CORRECT<strong>{{ $correctStudentCount }}</strong> {{ $correctStudentCount === 1 ? 'student' : 'students' }}</span>
+                      <span class="question-answer-incorrect">INCORRECT<strong>{{ $incorrectStudentCount }}</strong> {{ $incorrectStudentCount === 1 ? 'student' : 'students' }}</span>
+                      <span>ANSWERED<strong>{{ $answeredStudentCount }}</strong> {{ $answeredStudentCount === 1 ? 'student' : 'students' }}</span>
+                    </div>
+                  </div>
+                @else
+                  <p class="question-answer-empty">Individual answers are not recorded for regular quizzes and exams, so response counts are not available.</p>
+                @endif
                 <button type="button" class="pixel-btn pixel-btn-red question-review-delete"
                   onclick="deleteSubmittedQuestion(this, {{ $submittedQuestion->id }}, {{ $setIndex }})">
                   ✕ DELETE QUESTION
@@ -1558,6 +1996,15 @@
           <div class="counter-box">QUESTIONS: <span id="examCount">0</span></div>
         </div>
 
+        <div class="filter-row">
+          <label class="question-set-field">
+            <span class="filter-label">QUESTION TIMER (MINUTES PER QUESTION):</span>
+            <input class="pixel-input" type="number" id="examTimeLimitMinutes" aria-label="Exam question timer in minutes" min="0" max="60" step="1" value="0">
+          </label>
+          <button type="button" class="pixel-btn pixel-btn-outline" onclick="saveAssessmentTimer('exam')" {{ $assignedSubject ? '' : 'disabled' }}>SAVE TIMER</button>
+          <span id="examTimerStatus" role="status" aria-live="polite" style="font-size:12px;color:var(--text-muted);">Single-player only. Select a class to load its timer; 0 keeps the 30-second per-question timer.</span>
+        </div>
+
         <div id="examQuestions">
           <div class="question-block" id="examQ1">
             <div class="q-number">ADD QUESTION</div>
@@ -1654,6 +2101,15 @@
             <input class="pixel-input" type="number" id="quizNumber" aria-label="Quiz number" min="1" step="1" value="1">
           </label>
           <div class="counter-box">QUESTIONS: <span id="quizCount">0</span></div>
+        </div>
+
+        <div class="filter-row">
+          <label class="question-set-field">
+            <span class="filter-label">QUESTION TIMER (MINUTES PER QUESTION):</span>
+            <input class="pixel-input" type="number" id="quizTimeLimitMinutes" aria-label="Quiz question timer in minutes" min="0" max="60" step="1" value="0">
+          </label>
+          <button type="button" class="pixel-btn pixel-btn-outline" onclick="saveAssessmentTimer('quiz')" {{ $assignedSubject ? '' : 'disabled' }}>SAVE TIMER</button>
+          <span id="quizTimerStatus" role="status" aria-live="polite" style="font-size:12px;color:var(--text-muted);">Single-player only. Select a class to load its timer; 0 keeps the 30-second per-question timer.</span>
         </div>
 
         <div id="quizQuestions">
@@ -2696,6 +3152,9 @@ function updateQuestionClassSelection(type) {
     selectionLabel.textContent = `${selectedClasses.length} selected`;
   }
   updateQuestionPreview(type);
+  if (type === 'exam' || type === 'quiz') {
+    loadAssessmentTimer(type);
+  }
 }
 
 function selectAllQuestionClasses(type) {
@@ -2724,6 +3183,134 @@ function getQuestionSetMetadata(type) {
   const quarter = Number(document.getElementById(type + 'Quarter').value);
   const sequenceNumber = Number(document.getElementById(type + 'Number').value);
   return { quarter, sequence_number: sequenceNumber };
+}
+
+const assessmentTimerRequestIds = { exam: 0, quiz: 0 };
+
+function getAssessmentTimerScope(type) {
+  const { quarter, sequence_number } = getQuestionSetMetadata(type);
+  return {
+    class_ids: getSelectedQuestionClasses(type).map(selectedClass => selectedClass.id),
+    subject: document.getElementById(type + 'Subject').value,
+    type,
+    quarter,
+    sequence_number
+  };
+}
+
+function setAssessmentTimerStatus(type, message, color = 'var(--text-muted)') {
+  const status = document.getElementById(type + 'TimerStatus');
+  if (status) {
+    status.textContent = message;
+    status.style.color = color;
+  }
+}
+
+async function loadAssessmentTimer(type) {
+  const scope = getAssessmentTimerScope(type);
+  const input = document.getElementById(type + 'TimeLimitMinutes');
+  const requestId = ++assessmentTimerRequestIds[type];
+  if (!input) return;
+
+  if (scope.class_ids.length === 0 || !scope.subject) {
+    input.value = '0';
+    setAssessmentTimerStatus(type, 'Single-player only. Select a class to load its timer; 0 keeps the existing 30-second question timer.');
+    return;
+  }
+  if (
+    !Number.isInteger(scope.quarter) || scope.quarter < 1 || scope.quarter > 4 ||
+    !Number.isInteger(scope.sequence_number) || scope.sequence_number < 1
+  ) {
+    setAssessmentTimerStatus(type, 'Enter a valid quarter and positive whole-number assessment number.', 'var(--red)');
+    return;
+  }
+
+  const params = new URLSearchParams({
+    subject: scope.subject,
+    type: scope.type,
+    quarter: String(scope.quarter),
+    sequence_number: String(scope.sequence_number)
+  });
+  scope.class_ids.forEach(classId => params.append('class_ids[]', String(classId)));
+
+  try {
+    const response = await fetch('/backend/get_assessment_timer?' + params.toString(), {
+      method: 'GET',
+      headers: fetchConfig.headers
+    });
+    const data = await response.json();
+    if (requestId !== assessmentTimerRequestIds[type]) return;
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || 'Could not load the saved timer.');
+    }
+
+    if (data.mixed) {
+      input.value = '';
+      setAssessmentTimerStatus(type, 'Selected classes have different timers. Enter a value to apply one timer to all.', 'var(--gold)');
+    } else {
+      input.value = data.time_limit_minutes === null ? '0' : String(data.time_limit_minutes);
+      setAssessmentTimerStatus(
+        type,
+        data.time_limit_minutes === null
+          ? 'No custom question timer saved; the default 30-second question timer will be used.'
+          : `Saved question timer: ${data.time_limit_minutes} minute(s) per question.`
+      );
+    }
+  } catch (error) {
+    if (requestId !== assessmentTimerRequestIds[type]) return;
+    setAssessmentTimerStatus(type, 'Could not load timer: ' + error.message, 'var(--red)');
+    console.error('loadAssessmentTimer error:', error);
+  }
+}
+
+async function saveAssessmentTimer(type) {
+  const scope = getAssessmentTimerScope(type);
+  const input = document.getElementById(type + 'TimeLimitMinutes');
+  const minutes = input && input.value.trim() !== '' ? Number(input.value) : NaN;
+  if (scope.class_ids.length === 0) {
+    setAssessmentTimerStatus(type, 'Select one or more classes first.', 'var(--red)');
+    return;
+  }
+  if (!Number.isInteger(minutes) || minutes < 0 || minutes > 60) {
+    setAssessmentTimerStatus(type, 'Enter a whole number from 0 to 60 minutes.', 'var(--red)');
+    return;
+  }
+  if (
+    !Number.isInteger(scope.quarter) || scope.quarter < 1 || scope.quarter > 4 ||
+    !Number.isInteger(scope.sequence_number) || scope.sequence_number < 1
+  ) {
+    setAssessmentTimerStatus(type, 'Enter a valid quarter and positive whole-number assessment number.', 'var(--red)');
+    return;
+  }
+
+  const button = [...document.querySelectorAll(`#section-${type} button`)]
+    .find(candidate => candidate.getAttribute('onclick') === `saveAssessmentTimer('${type}')`);
+  if (button) button.disabled = true;
+  setAssessmentTimerStatus(type, 'Saving timer...', 'var(--gold)');
+  try {
+    const response = await fetch('/backend/save_assessment_timer', {
+      method: 'POST',
+      headers: fetchConfig.headers,
+      body: JSON.stringify({ ...scope, time_limit_minutes: minutes })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || 'Could not save the timer.');
+    }
+    input.value = String(minutes);
+    setAssessmentTimerStatus(
+      type,
+      minutes === 0
+        ? 'Custom question timer removed; the default 30-second timer will be used.'
+        : `Question timer saved: ${minutes} minute(s) per question.`,
+      'var(--green)'
+    );
+  } catch (error) {
+    setAssessmentTimerStatus(type, 'Could not save timer: ' + error.message, 'var(--red)');
+    console.error('saveAssessmentTimer error:', error);
+  } finally {
+    if (button) button.disabled = false;
+  }
 }
 
 function updateQuestionPreview(type) {
@@ -3211,6 +3798,11 @@ async function submitQuestions(type) {
     if (submitBtn) submitBtn.disabled = false;
   }
 }
+
+['exam', 'quiz'].forEach(type => {
+  document.getElementById(type + 'Quarter').addEventListener('change', () => loadAssessmentTimer(type));
+  document.getElementById(type + 'Number').addEventListener('change', () => loadAssessmentTimer(type));
+});
 </script>
 
 <script>
