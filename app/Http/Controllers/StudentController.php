@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use App\Models\Section;
+use App\Support\QuestionAnswer;
 
 class StudentController extends Controller
 {
@@ -149,6 +150,104 @@ class StudentController extends Controller
         }
 
         return response()->json(['success' => true]);
+    }
+
+    public function recordAssessmentAnswer(Request $request)
+    {
+        if (session('user_role') !== 'student' || !session('user_id')) {
+            return response()->json(['success' => false, 'message' => 'Please log in as a student.'], 403);
+        }
+
+        $questionId = $request->input('question_id', $request->input('questionId'));
+        $selectedKey = $request->input(
+            'selected_key',
+            $request->input('selectedKey', $request->input('selected_choice'))
+        );
+        if (is_numeric($selectedKey)) {
+            $selectedKey = ['A', 'B', 'C', 'D'][(int) $selectedKey] ?? null;
+        } elseif (is_string($selectedKey) && strtolower(trim($selectedKey)) === 'null') {
+            $selectedKey = null;
+        } elseif (is_string($selectedKey)) {
+            $selectedKey = strtoupper(trim($selectedKey));
+        }
+        if ($selectedKey === '' || $selectedKey === null) {
+            $selectedKey = null;
+        }
+
+        $request->merge([
+            'question_id' => $questionId,
+            'selected_key' => $selectedKey,
+        ]);
+
+        Log::info('Assessment answer submission', [
+            'student_id' => session('user_id'),
+            'payload' => $request->except(['password', '_token']),
+        ]);
+
+        $validated = $request->validate([
+            'question_id' => 'required|integer|min:1',
+            'selected_key' => 'present|nullable|in:A,B,C,D',
+        ]);
+        $studentId = (int) session('user_id');
+        $question = DB::table('questions')
+            ->where('id', (int) $validated['question_id'])
+            ->whereIn('type', ['quiz', 'exam'])
+            ->first();
+        if (!$question) {
+            return response()->json(['success' => false, 'message' => 'Question is not part of this assessment.'], 404);
+        }
+
+        $classId = (int) $question->class_id;
+        if ($classId <= 0) {
+            $classId = (int) DB::table('class_students')
+                ->join('classes', 'class_students.class_id', '=', 'classes.id')
+                ->join('users as teachers', 'classes.teacher_id', '=', 'teachers.id')
+                ->where('class_students.student_id', $studentId)
+                ->whereRaw('LOWER(TRIM(teachers.subject)) = ?', [strtolower(trim((string) $question->subject))])
+                ->orderBy('classes.id')
+                ->value('classes.id');
+        }
+        if ($classId <= 0) {
+            return response()->json(['success' => false, 'message' => 'You are not enrolled in this class.'], 403);
+        }
+        $isClassMember = DB::table('class_students')
+            ->where('class_id', $classId)
+            ->where('student_id', $studentId)
+            ->exists();
+        if (!$isClassMember) {
+            return response()->json(['success' => false, 'message' => 'You are not enrolled in this class.'], 403);
+        }
+
+        $correctKey = QuestionAnswer::normalizeKey((string) $question->answer, [
+            'A' => $question->choice_a,
+            'B' => $question->choice_b,
+            'C' => $question->choice_c,
+            'D' => $question->choice_d,
+        ]);
+        if (!in_array($correctKey, ['A', 'B', 'C', 'D'], true)) {
+            Log::warning('Assessment answer was not recorded because the question has an invalid answer key.', [
+                'question_id' => $validated['question_id'],
+            ]);
+
+            return response()->json(['success' => false, 'message' => 'The question answer is not configured correctly.'], 422);
+        }
+
+        $selectedKey = $validated['selected_key'];
+        $now = now();
+        $inserted = DB::table('assessment_question_answers')->insertOrIgnore([
+            'student_id' => $studentId,
+            'class_id' => $classId,
+            'question_id' => (int) $validated['question_id'],
+            'type' => (string) $question->type,
+            'quarter' => (int) $question->quarter,
+            'sequence_number' => (int) $question->sequence_number,
+            'selected_key' => $selectedKey,
+            'is_correct' => $selectedKey === null ? null : $selectedKey === $correctKey,
+            'created_at' => $now,
+            'updated_at' => $now,
+        ]);
+
+        return response()->json(['success' => true, 'first_take_recorded' => $inserted === 1]);
     }
 
     public function markNoteRead(int $noteId)

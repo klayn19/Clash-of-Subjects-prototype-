@@ -34,6 +34,7 @@ class TeacherSectionClassTest extends TestCase
         Schema::create('sections', function (Blueprint $table) {
             $table->id();
             $table->string('name')->unique();
+            $table->string('enrollment_code', 6)->nullable()->unique();
             $table->timestamps();
         });
 
@@ -110,12 +111,26 @@ class TeacherSectionClassTest extends TestCase
             $table->timestamp('answered_at')->nullable();
             $table->timestamps();
         });
+        Schema::create('assessment_question_answers', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('student_id');
+            $table->unsignedBigInteger('class_id');
+            $table->unsignedBigInteger('question_id');
+            $table->string('type', 10);
+            $table->unsignedTinyInteger('quarter');
+            $table->unsignedInteger('sequence_number');
+            $table->string('selected_key', 1)->nullable();
+            $table->boolean('is_correct')->nullable();
+            $table->timestamps();
+            $table->unique(['student_id', 'question_id']);
+        });
     }
 
     protected function tearDown(): void
     {
         Schema::dropIfExists('quizbee_attempt_questions');
         Schema::dropIfExists('quizbee_attempts');
+        Schema::dropIfExists('assessment_question_answers');
         Schema::dropIfExists('assessment_timer_settings');
         Schema::dropIfExists('questions');
         Schema::dropIfExists('class_students');
@@ -216,6 +231,7 @@ class TeacherSectionClassTest extends TestCase
         $sectionName = 'Grade 8 - Bonifacio';
         DB::table('sections')->insertGetId([
             'name' => $sectionName,
+            'enrollment_code' => '123456',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -230,7 +246,7 @@ class TeacherSectionClassTest extends TestCase
 
         $this->post('/register', [
             'lrn' => '123456789012',
-            'section' => $sectionName,
+            'section_code' => '123456',
             'first_name' => 'New',
             'last_name' => 'Student',
             'age' => 13,
@@ -498,6 +514,349 @@ class TeacherSectionClassTest extends TestCase
             ->assertSee('data-correct-students="1"', false)
             ->assertSee('data-incorrect-students="1"', false)
             ->assertSee('data-answered-students="2"', false);
+    }
+
+    public function test_teacher_question_review_shows_first_take_regular_answer_counts(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'first.take.teacher@example.test');
+        DB::table('users')->where('id', $teacherId)->update(['subject' => 'math']);
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+        $correctStudentId = $this->createUser('student', 'Grade 7 - Rizal', 'first.correct@example.test');
+        $wrongStudentId = $this->createUser('student', 'Grade 7 - Rizal', 'first.wrong@example.test');
+        $unansweredStudentId = $this->createUser('student', 'Grade 7 - Rizal', 'first.unanswered@example.test');
+        $questionId = DB::table('questions')->insertGetId([
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'quiz',
+            'quarter' => 1,
+            'sequence_number' => 1,
+            'question' => 'First-take question?',
+            'choice_a' => 'Wrong option',
+            'choice_b' => 'Correct option',
+            'choice_c' => 'Another option',
+            'choice_d' => 'Last option',
+            'answer' => 'B',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        foreach ([
+            [$correctStudentId, 'B', true],
+            [$wrongStudentId, 'A', false],
+            [$unansweredStudentId, null, null],
+        ] as [$studentId, $selectedKey, $isCorrect]) {
+            DB::table('assessment_question_answers')->insert([
+                'student_id' => $studentId,
+                'class_id' => $classId,
+                'question_id' => $questionId,
+                'type' => 'quiz',
+                'quarter' => 1,
+                'sequence_number' => 1,
+                'selected_key' => $selectedKey,
+                'is_correct' => $isCorrect,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        DB::table('class_students')->insert([
+            [
+                'class_id' => $classId,
+                'student_id' => $correctStudentId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'class_id' => $classId,
+                'student_id' => $wrongStudentId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            [
+                'class_id' => $classId,
+                'student_id' => $unansweredStudentId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->get('/teacher/dashboard')
+            ->assertOk()
+            ->assertSee('data-correct-students="1"', false)
+            ->assertSee('data-incorrect-students="1"', false)
+            ->assertSee('data-answered-students="2"', false)
+            ->assertSee('data-unanswered-students="1"', false)
+            ->assertSee('WRONG')
+            ->assertSee('FIRST TAKE ONLY');
+    }
+
+    public function test_teacher_question_review_shows_first_take_counts_separately_for_matching_sections(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'section.counts.teacher@example.test');
+        DB::table('users')->where('id', $teacherId)->update(['subject' => 'math']);
+        $firstSection = 'Grade 7 - Rizal';
+        $secondSection = 'Grade 8 - Bonifacio';
+        $firstClassId = $this->createClass($teacherId, $firstSection);
+        $secondClassId = $this->createClass($teacherId, $secondSection);
+        $students = [
+            [$this->createUser('student', $firstSection, 'section.one.correct@example.test'), $firstClassId, true],
+            [$this->createUser('student', $firstSection, 'section.one.wrong@example.test'), $firstClassId, false],
+            [$this->createUser('student', $secondSection, 'section.two.correct.one@example.test'), $secondClassId, true],
+            [$this->createUser('student', $secondSection, 'section.two.correct.two@example.test'), $secondClassId, true],
+            [$this->createUser('student', $secondSection, 'section.two.unanswered@example.test'), $secondClassId, null],
+        ];
+        $questionIds = [];
+
+        foreach ([
+            [$firstClassId, $firstSection],
+            [$secondClassId, $secondSection],
+        ] as [$classId, $section]) {
+            $questionIds[$section] = DB::table('questions')->insertGetId([
+                'class_id' => $classId,
+                'subject' => 'math',
+                'type' => 'quiz',
+                'quarter' => 1,
+                'sequence_number' => 1,
+                'question' => 'Which number is even?',
+                'choice_a' => '3',
+                'choice_b' => '4',
+                'choice_c' => '5',
+                'choice_d' => '7',
+                'answer' => 'B',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        foreach ($students as [$studentId, $classId, $isCorrect]) {
+            $questionId = $classId === $firstClassId
+                ? $questionIds[$firstSection]
+                : $questionIds[$secondSection];
+            DB::table('assessment_question_answers')->insert([
+                'student_id' => $studentId,
+                'class_id' => $classId,
+                'question_id' => $questionId,
+                'type' => 'quiz',
+                'quarter' => 1,
+                'sequence_number' => 1,
+                'selected_key' => $isCorrect === null ? null : ($isCorrect ? 'B' : 'A'),
+                'is_correct' => $isCorrect,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+            DB::table('class_students')->insert([
+                'class_id' => $classId,
+                'student_id' => $studentId,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        $response = $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->get('/teacher/dashboard');
+
+        $response->assertOk();
+        $this->assertMatchesRegularExpression(
+            '/data-section-answer-overview="Grade 7 - Rizal"\s+data-correct-students="1"\s+data-incorrect-students="1"\s+data-answered-students="2"\s+data-unanswered-students="0"/',
+            $response->getContent()
+        );
+        $this->assertMatchesRegularExpression(
+            '/data-section-answer-overview="Grade 8 - Bonifacio"\s+data-correct-students="2"\s+data-incorrect-students="0"\s+data-answered-students="2"\s+data-unanswered-students="1"/',
+            $response->getContent()
+        );
+    }
+
+    public function test_student_answer_is_recorded_once_for_the_first_assessment_take(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'answer.api.teacher@example.test');
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+        $studentId = $this->createUser('student', 'Grade 7 - Rizal', 'answer.api.student@example.test');
+        $questionId = DB::table('questions')->insertGetId([
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'quiz',
+            'quarter' => 1,
+            'sequence_number' => 1,
+            'question' => 'What is 2 + 2?',
+            'choice_a' => '3',
+            'choice_b' => '4',
+            'choice_c' => '5',
+            'choice_d' => '6',
+            'answer' => 'B',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('class_students')->insert([
+            'class_id' => $classId,
+            'student_id' => $studentId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $payload = [
+            'question_id' => $questionId,
+        ];
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->postJson('/api/assessment/record-answer', $payload + ['selected_key' => 'A'])
+            ->assertOk()
+            ->assertJsonPath('first_take_recorded', true);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->postJson('/api/assessment/record-answer', $payload + ['selected_key' => 'B'])
+            ->assertOk()
+            ->assertJsonPath('first_take_recorded', false);
+
+        $this->assertDatabaseCount('assessment_question_answers', 1);
+        $this->assertDatabaseHas('assessment_question_answers', [
+            'student_id' => $studentId,
+            'question_id' => $questionId,
+            'selected_key' => 'A',
+            'is_correct' => false,
+        ]);
+    }
+
+    public function test_student_answer_endpoint_accepts_unity_camel_case_payload(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'answer.camel.teacher@example.test');
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+        $studentId = $this->createUser('student', 'Grade 7 - Rizal', 'answer.camel@example.test');
+        $questionId = DB::table('questions')->insertGetId([
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'quiz',
+            'quarter' => 1,
+            'sequence_number' => 1,
+            'question' => 'What is 2 + 2?',
+            'choice_a' => '3',
+            'choice_b' => '4',
+            'choice_c' => '5',
+            'choice_d' => '6',
+            'answer' => 'B',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('class_students')->insert([
+            'class_id' => $classId,
+            'student_id' => $studentId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->postJson('/api/assessment/record-answer', [
+            'questionId' => $questionId,
+            'selectedKey' => 'B',
+        ])->assertOk()->assertJsonPath('first_take_recorded', true);
+
+        $this->assertDatabaseHas('assessment_question_answers', [
+            'student_id' => $studentId,
+            'question_id' => $questionId,
+            'selected_key' => 'B',
+            'is_correct' => true,
+        ]);
+    }
+
+    public function test_student_cannot_record_an_answer_for_a_class_they_are_not_enrolled_in(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'answer.unauthorized.teacher@example.test');
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+        $studentId = $this->createUser('student', 'Grade 7 - Rizal', 'answer.unauthorized.student@example.test');
+        $questionId = DB::table('questions')->insertGetId([
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 1,
+            'sequence_number' => 1,
+            'question' => 'What is 2 + 2?',
+            'choice_a' => '3',
+            'choice_b' => '4',
+            'choice_c' => '5',
+            'choice_d' => '6',
+            'answer' => 'B',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->postJson('/api/assessment/record-answer', [
+            'question_id' => $questionId,
+            'class_id' => $classId,
+            'type' => 'exam',
+            'quarter' => 1,
+            'sequence_number' => 1,
+            'selected_key' => 'A',
+        ])->assertForbidden();
+
+        $this->assertDatabaseCount('assessment_question_answers', 0);
+    }
+
+    public function test_timeout_is_recorded_as_unanswered_and_cannot_be_replaced_on_a_later_take(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'answer.timeout.teacher@example.test');
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+        $studentId = $this->createUser('student', 'Grade 7 - Rizal', 'answer.timeout.student@example.test');
+        $questionId = DB::table('questions')->insertGetId([
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 1,
+            'sequence_number' => 1,
+            'question' => 'What is 2 + 2?',
+            'choice_a' => '3',
+            'choice_b' => '4',
+            'choice_c' => '5',
+            'choice_d' => '6',
+            'answer' => 'B',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('class_students')->insert([
+            'class_id' => $classId,
+            'student_id' => $studentId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $payload = [
+            'question_id' => $questionId,
+            'class_id' => $classId,
+            'type' => 'exam',
+            'quarter' => 1,
+            'sequence_number' => 1,
+        ];
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->postJson('/api/assessment/record-answer', $payload + ['selected_key' => ''])
+            ->assertOk()
+            ->assertJsonPath('first_take_recorded', true);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->postJson('/api/assessment/record-answer', $payload + ['selected_key' => 'B'])
+            ->assertOk()
+            ->assertJsonPath('first_take_recorded', false);
+
+        $this->assertDatabaseHas('assessment_question_answers', [
+            'student_id' => $studentId,
+            'question_id' => $questionId,
+            'selected_key' => null,
+            'is_correct' => null,
+        ]);
     }
 
     public function test_teacher_can_delete_a_question_from_their_submitted_questions(): void
@@ -817,13 +1176,14 @@ class TeacherSectionClassTest extends TestCase
     {
         DB::table('sections')->insert([
             'name' => 'Grade 7 - Rizal',
+            'enrollment_code' => '123456',
             'created_at' => now(),
             'updated_at' => now(),
         ]);
 
         $this->post('/register', [
             'lrn' => '123456789012',
-            'section' => 'Grade 7 - Rizal',
+            'section_code' => '123456',
             'first_name' => 'Stu2dent',
             'last_name' => 'Learner',
             'age' => 13,
@@ -834,7 +1194,7 @@ class TeacherSectionClassTest extends TestCase
 
         $this->post('/register', [
             'lrn' => '123456789013',
-            'section' => 'Grade 7 - Rizal',
+            'section_code' => '123456',
             'first_name' => 'Student',
             'last_name' => 'Learner',
             'age' => 13,

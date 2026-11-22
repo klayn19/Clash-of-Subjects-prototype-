@@ -1827,6 +1827,7 @@
                     $correctStudentCount = $submittedQuestion->correct_student_count;
                     $incorrectStudentCount = $submittedQuestion->incorrect_student_count;
                     $answeredStudentCount = $submittedQuestion->answered_student_count;
+                    $unansweredStudentCount = $submittedQuestion->unanswered_student_count;
                     $correctRate = $answeredStudentCount > 0
                       ? round(($correctStudentCount / $answeredStudentCount) * 100)
                       : 0;
@@ -1834,19 +1835,54 @@
                   <div class="question-answer-overview"
                     data-correct-students="{{ $correctStudentCount }}"
                     data-incorrect-students="{{ $incorrectStudentCount }}"
-                    data-answered-students="{{ $answeredStudentCount }}">
+                    data-answered-students="{{ $answeredStudentCount }}"
+                    data-unanswered-students="{{ $unansweredStudentCount }}">
                     <div class="question-answer-donut {{ $answeredStudentCount === 0 ? 'is-empty' : '' }}" style="--correct-rate: {{ $correctRate }}%;" role="img"
                       aria-label="{{ $answeredStudentCount > 0 ? $correctStudentCount . ' of ' . $answeredStudentCount . ' students answered correctly' : 'No answers recorded yet' }}">
                       <span>{{ $answeredStudentCount > 0 ? $correctRate . '%' : '—' }}</span>
                     </div>
                     <div class="question-answer-summary">
                       <span class="question-answer-correct">CORRECT<strong>{{ $correctStudentCount }}</strong> {{ $correctStudentCount === 1 ? 'student' : 'students' }}</span>
-                      <span class="question-answer-incorrect">INCORRECT<strong>{{ $incorrectStudentCount }}</strong> {{ $incorrectStudentCount === 1 ? 'student' : 'students' }}</span>
+                      <span class="question-answer-incorrect">WRONG<strong>{{ $incorrectStudentCount }}</strong> {{ $incorrectStudentCount === 1 ? 'student' : 'students' }}</span>
                       <span>ANSWERED<strong>{{ $answeredStudentCount }}</strong> {{ $answeredStudentCount === 1 ? 'student' : 'students' }}</span>
                     </div>
                   </div>
+                @elseif(in_array($reviewType, ['quiz', 'exam'], true))
+                  @foreach($submittedQuestion->section_answer_stats as $sectionStats)
+                    @php
+                      $sectionCorrectCount = $sectionStats->correct_student_count;
+                      $sectionIncorrectCount = $sectionStats->incorrect_student_count;
+                      $sectionAnsweredCount = $sectionStats->answered_student_count;
+                      $sectionUnansweredCount = $sectionStats->unanswered_student_count;
+                      $sectionCorrectRate = $sectionAnsweredCount > 0
+                        ? round(($sectionCorrectCount / $sectionAnsweredCount) * 100)
+                        : 0;
+                      $sectionLabel = $sectionStats->section ?: $sectionStats->class_name;
+                    @endphp
+                    <div class="question-answer-overview"
+                      data-section-answer-overview="{{ $sectionLabel }}"
+                      data-correct-students="{{ $sectionCorrectCount }}"
+                      data-incorrect-students="{{ $sectionIncorrectCount }}"
+                      data-answered-students="{{ $sectionAnsweredCount }}"
+                      data-unanswered-students="{{ $sectionUnansweredCount }}">
+                      <div class="question-answer-donut {{ $sectionAnsweredCount === 0 ? 'is-empty' : '' }}" style="--correct-rate: {{ $sectionCorrectRate }}%;" role="img"
+                        aria-label="{{ $sectionAnsweredCount > 0 ? $sectionCorrectCount . ' of ' . $sectionAnsweredCount . ' students in ' . $sectionLabel . ' answered correctly' : 'No answers recorded yet for ' . $sectionLabel }}">
+                        <span>{{ $sectionAnsweredCount > 0 ? $sectionCorrectRate . '%' : '—' }}</span>
+                      </div>
+                      <div class="question-answer-summary">
+                        <span class="question-review-tag">SECTION: {{ $sectionLabel }}</span>
+                        <span class="question-answer-correct">CORRECT<strong>{{ $sectionCorrectCount }}</strong> {{ $sectionCorrectCount === 1 ? 'student' : 'students' }}</span>
+                        <span class="question-answer-incorrect">WRONG<strong>{{ $sectionIncorrectCount }}</strong> {{ $sectionIncorrectCount === 1 ? 'student' : 'students' }}</span>
+                        <span>NO ANSWER<strong>{{ $sectionUnansweredCount }}</strong> {{ $sectionUnansweredCount === 1 ? 'student' : 'students' }}</span>
+                        <span style="width:100%;color:var(--text-muted);">FIRST TAKE ONLY</span>
+                      </div>
+                    </div>
+                    @if($sectionAnsweredCount === 0 && $sectionUnansweredCount === 0)
+                      <p class="question-answer-empty">First-take counts begin after this update; no student answers have been recorded yet for {{ $sectionLabel }}.</p>
+                    @endif
+                  @endforeach
                 @else
-                  <p class="question-answer-empty">Individual answers are not recorded for regular quizzes and exams, so response counts are not available.</p>
+                  <p class="question-answer-empty">Individual answers are not recorded for this question type.</p>
                 @endif
                 <button type="button" class="pixel-btn pixel-btn-red question-review-delete"
                   onclick="deleteSubmittedQuestion(this, {{ $submittedQuestion->id }}, {{ $setIndex }})">

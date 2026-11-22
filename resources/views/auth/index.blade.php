@@ -698,15 +698,10 @@ body[data-active-form="resetForm"] .card-wrap {
         </div>
 
         <div class="field">
-          <label>Section</label>
+          <label>6-Digit Section Code</label>
           <div class="input-wrap">
-            <span class="input-icon">🏫</span>
-            <select name="section" required>
-              <option value="" disabled {{ old('section') ? '' : 'selected' }}>Select your section</option>
-              @foreach($sections as $sec)
-                <option value="{{ $sec->name }}" {{ old('section') === $sec->name ? 'selected' : '' }}>{{ $sec->name }}</option>
-              @endforeach
-            </select>
+            <span class="input-icon">🔢</span>
+            <input type="text" name="section_code" placeholder="Enter code from your teacher" value="{{ old('section_code') }}" maxlength="6" pattern="[0-9]{6}" inputmode="numeric" title="Enter the 6-digit code for your section." required>
           </div>
         </div>
 

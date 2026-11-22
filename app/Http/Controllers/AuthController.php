@@ -6,8 +6,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use App\Models\User;
 use App\Models\Section;
@@ -18,19 +16,7 @@ class AuthController extends Controller
     // ─── SHOW LOGIN PAGE ───────────────────────────────────────────────
     public function index()
     {
-        $sections = [];
-
-        try {
-            if (Schema::hasTable('sections')) {
-                $sections = Section::orderBy('name')->get();
-            }
-        } catch (\Throwable $e) {
-            Log::warning('Unable to load sections for auth page.', [
-                'message' => $e->getMessage(),
-            ]);
-        }
-
-        return view('auth.index', compact('sections'));
+        return view('auth.index');
     }
 
     // ─── LOGIN ─────────────────────────────────────────────────────────
@@ -83,7 +69,7 @@ class AuthController extends Controller
                 'regex:/^[0-9]{12}$/',
                 'unique:users,lrn',
             ],
-            'section'          => 'required|string|max:100|exists:sections,name',
+            'section_code'     => 'required|digits:6|exists:sections,enrollment_code',
             'first_name'       => ['required', 'string', 'max:100', 'regex:/^[^\d]+$/u'],
             'last_name'        => ['required', 'string', 'max:100', 'regex:/^[^\d]+$/u'],
             'age'              => 'required|integer|min:12|max:99',
@@ -110,6 +96,7 @@ class AuthController extends Controller
         }
 
         $lrn = trim($request->lrn);
+        $section = Section::where('enrollment_code', $request->section_code)->firstOrFail();
         $rosterEntry = DB::table('student_rosters')
             ->join('sections', 'student_rosters.section_id', '=', 'sections.id')
             ->where('student_rosters.lrn', $lrn)
@@ -117,7 +104,7 @@ class AuthController extends Controller
 
         $student = User::create([
             'lrn'        => $lrn,
-            'section'    => $rosterEntry->section ?? $request->section,
+            'section'    => $rosterEntry->section ?? $section->name,
             'first_name' => $request->first_name,
             'last_name'  => $request->last_name,
             'age'        => $request->age,

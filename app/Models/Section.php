@@ -9,6 +9,24 @@ class Section extends Model
 {
     protected $fillable = ['name'];
 
+    protected static function booted(): void
+    {
+        static::creating(function (Section $section) {
+            if (!$section->enrollment_code) {
+                $section->enrollment_code = self::generateEnrollmentCode();
+            }
+        });
+    }
+
+    private static function generateEnrollmentCode(): string
+    {
+        do {
+            $code = (string) random_int(100000, 999999);
+        } while (self::where('enrollment_code', $code)->exists());
+
+        return $code;
+    }
+
     public static function syncClassRoster(int $classId): void
     {
         $class = DB::table('classes')->where('id', $classId)->first();

@@ -16,6 +16,26 @@ use App\Services\QuizbeeHistory;
 
 class TeacherController extends Controller
 {
+    private function assessmentQuestionSignature(object $question): string
+    {
+        $choices = [
+            'A' => (string) $question->choice_a,
+            'B' => (string) $question->choice_b,
+            'C' => (string) $question->choice_c,
+            'D' => (string) $question->choice_d,
+        ];
+
+        return hash('sha256', serialize([
+            strtolower(trim((string) $question->subject)),
+            strtolower(trim((string) $question->type)),
+            (int) $question->quarter,
+            (int) $question->sequence_number,
+            strtolower(trim((string) $question->question)),
+            ...array_map(fn ($choice) => strtolower(trim($choice)), array_values($choices)),
+            QuestionAnswer::normalizeKey((string) $question->answer, $choices),
+        ]));
+    }
+
     private function assignedTeacherSubject(): ?string
     {
         $subject = strtolower(trim((string) DB::table('users')
@@ -131,7 +151,37 @@ class TeacherController extends Controller
                 ->keyBy('question_id');
         }
 
-        $submittedQuestionSets = DB::table('questions')
+        $assessmentAnswerStats = collect();
+        if (Schema::hasTable('assessment_question_answers')) {
+            $assessmentAnswerStats = DB::table('assessment_question_answers as answer_rows')
+                ->join('questions', 'questions.id', '=', 'answer_rows.question_id')
+                ->join('classes', 'classes.id', '=', 'questions.class_id')
+                ->where('classes.teacher_id', $teacherId)
+                ->whereColumn('answer_rows.class_id', 'questions.class_id')
+                ->whereColumn('answer_rows.type', 'questions.type')
+                ->whereColumn('answer_rows.quarter', 'questions.quarter')
+                ->whereColumn('answer_rows.sequence_number', 'questions.sequence_number')
+                ->whereRaw('LOWER(questions.subject) = ?', [$assignedSubject])
+                ->whereIn('questions.type', ['quiz', 'exam'])
+                ->whereExists(function ($query) {
+                    $query->selectRaw('1')
+                        ->from('class_students')
+                        ->whereColumn('class_students.class_id', 'questions.class_id')
+                        ->whereColumn('class_students.student_id', 'answer_rows.student_id');
+                })
+                ->groupBy('answer_rows.question_id')
+                ->selectRaw(
+                    'answer_rows.question_id, '
+                    . 'COUNT(DISTINCT CASE WHEN answer_rows.is_correct = 1 THEN answer_rows.student_id END) as correct_student_count, '
+                    . 'COUNT(DISTINCT CASE WHEN answer_rows.is_correct = 0 THEN answer_rows.student_id END) as incorrect_student_count, '
+                    . 'COUNT(DISTINCT CASE WHEN answer_rows.selected_key IS NOT NULL THEN answer_rows.student_id END) as answered_student_count, '
+                    . 'COUNT(DISTINCT CASE WHEN answer_rows.selected_key IS NULL THEN answer_rows.student_id END) as unanswered_student_count'
+                )
+                ->get()
+                ->keyBy('question_id');
+        }
+
+        $submittedQuestions = DB::table('questions')
             ->join('classes', 'questions.class_id', '=', 'classes.id')
             ->where('classes.teacher_id', $teacherId)
             ->when(
@@ -162,12 +212,30 @@ class TeacherController extends Controller
                 'classes.name as class_name',
                 'classes.section',
             ])
-            ->each(function ($question) use ($questionAnswerStats) {
-                $stats = $questionAnswerStats->get($question->id);
+            ->each(function ($question) use ($questionAnswerStats, $assessmentAnswerStats) {
+                $isQuizbeeQuestion = in_array($question->type, ['assessment', 'quizbee'], true);
+                $stats = ($isQuizbeeQuestion ? $questionAnswerStats : $assessmentAnswerStats)->get($question->id);
                 $question->correct_student_count = (int) ($stats->correct_student_count ?? 0);
                 $question->incorrect_student_count = (int) ($stats->incorrect_student_count ?? 0);
                 $question->answered_student_count = (int) ($stats->answered_student_count ?? 0);
-            })
+                $question->unanswered_student_count = (int) ($stats->unanswered_student_count ?? 0);
+            });
+
+        $sectionAnswerStats = $submittedQuestions
+            ->filter(fn ($question) => in_array($question->type, ['quiz', 'exam'], true))
+            ->groupBy(fn ($question) => $this->assessmentQuestionSignature($question))
+            ->map(fn ($matchingQuestions) => $matchingQuestions
+                ->groupBy('class_id')
+                ->map(fn ($sectionQuestions) => $sectionQuestions->first())
+                ->values());
+
+        $submittedQuestions->each(function ($question) use ($sectionAnswerStats) {
+            $question->section_answer_stats = in_array($question->type, ['quiz', 'exam'], true)
+                ? $sectionAnswerStats->get($this->assessmentQuestionSignature($question), collect())
+                : collect();
+        });
+
+        $submittedQuestionSets = $submittedQuestions
             ->groupBy(fn ($question) => implode('|', [
                 $question->class_id,
                 strtolower($question->subject),
@@ -908,6 +976,11 @@ class TeacherController extends Controller
 
         return response()->json([
             'id'              => $question->id,
+            'class_id'        => $question->class_id,
+            'subject'         => $question->subject,
+            'type'            => $type,
+            'quarter'         => (int) $question->quarter,
+            'sequence_number' => (int) $question->sequence_number,
             'question'        => $question->question,
             'A'               => $question->choice_a,
             'B'               => $question->choice_b,

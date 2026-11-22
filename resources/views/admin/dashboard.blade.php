@@ -1018,7 +1018,7 @@
       {{-- ===== SECTIONS SECTION ===== --}}
       <section id="section-sections" class="section">
         <div class="panel">
-          <div class="panel-title">🏫 SECTIONS MANAGEMENT</div>
+          <div class="panel-title">🏫 SECTIONS MANAGEMENT <span style="font-size:12px;font-weight:400;">(Share each enrollment code with students in that section.)</span></div>
 
           <!-- Add Section Form -->
           <form id="addSectionForm" onsubmit="addSection(event)" style="margin-bottom: 24px;">
@@ -1039,6 +1039,7 @@
                 <tr>
                   <th style="width: 80px;">#</th>
                   <th>SECTION NAME</th>
+                  <th style="width: 180px;">STUDENT ENROLLMENT CODE</th>
                   <th style="width: 200px;">ACTIONS</th>
                 </tr>
               </thead>
@@ -1050,6 +1051,7 @@
                       <span id="section-name-display-{{ $sec->id }}">{{ $sec->name }}</span>
                       <input type="text" id="section-name-input-{{ $sec->id }}" class="pixel-input" value="{{ $sec->name }}" style="display: none; width: 100%; margin: 0; padding: 6px 10px;">
                     </td>
+                    <td><strong>{{ $sec->enrollment_code }}</strong></td>
                     <td>
                       <div id="section-actions-view-{{ $sec->id }}" class="section-action-buttons">
                         <button class="pixel-btn section-action-btn section-action-btn--edit" onclick="startEditSection({{ $sec->id }})">
@@ -1070,7 +1072,7 @@
                     </td>
                   </tr>
                 @empty
-                  <tr id="no-sections-row"><td colspan="3" style="text-align:center;color:var(--text-muted);padding:20px;">No sections registered yet.</td></tr>
+                  <tr id="no-sections-row"><td colspan="4" style="text-align:center;color:var(--text-muted);padding:20px;">No sections registered yet.</td></tr>
                 @endforelse
               </tbody>
             </table>

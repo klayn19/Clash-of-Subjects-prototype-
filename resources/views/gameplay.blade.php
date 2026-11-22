@@ -14,6 +14,7 @@
 <head>
     <meta charset="utf-8">
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="csrf-token" content="{{ csrf_token() }}">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no, maximum-scale=1.0, viewport-fit=cover">
     <title>Clash of Subjects | The Arena</title>
     <meta name="theme-color" content="#0e1530">
@@ -1028,16 +1029,24 @@
     <script>
         let isLastQuestionReached = false;
         let isCycleModalShown = false;
+        let currentAssessmentQuestion = null;
         const gameplayStudentId = document.body.dataset.studentId || null;
         const gameplayApiEndpoints = {
             getQuestion: document.body.dataset.getQuestionUrl,
             saveScore: document.body.dataset.saveScoreUrl,
             generateAiQuestion: document.body.dataset.generateAiQuestionUrl,
             studentHighScore: document.body.dataset.studentHighScoreUrl,
+            recordAssessmentAnswer: @json(url('/api/assessment/record-answer')),
         };
 
         function redirectGameApiUrl(urlStr) {
             if (typeof urlStr === 'string') {
+                if (urlStr.includes('assessment/record-answer')) {
+                    return gameplayApiEndpoints.recordAssessmentAnswer;
+                }
+                if (urlStr.includes('/api/assessment/record-answer') || urlStr.includes('/api/quizbee/record-answer')) {
+                    return new URL(urlStr, window.location.origin).toString();
+                }
                 if (urlStr.includes('get_question')) {
                     const qIndex = urlStr.indexOf('?');
                     const queryStr = qIndex !== -1 ? urlStr.substring(qIndex) : '';
@@ -1060,6 +1069,30 @@
                 }
             }
             return urlStr;
+        }
+
+        function normalizeAssessmentAnswerBody(url, body) {
+            if (typeof url !== 'string' || !url.includes('assessment/record-answer') || typeof body !== 'string') {
+                return body;
+            }
+
+            try {
+                const payload = JSON.parse(body);
+                if (gameplayStudentId && !payload.student_id) {
+                    payload.student_id = gameplayStudentId;
+                }
+                if (!payload.question_id && payload.questionId) payload.question_id = payload.questionId;
+                if (!payload.selected_key && payload.selectedKey) payload.selected_key = payload.selectedKey;
+                if (!payload.question_id && currentAssessmentQuestion) payload.question_id = currentAssessmentQuestion.id;
+                if (payload.selected_key !== undefined && payload.selected_key !== null) {
+                    payload.selected_key = String(payload.selected_key).trim().toUpperCase();
+                } else if (payload.selected_choice !== undefined) {
+                    payload.selected_key = String(payload.selected_choice).trim().toUpperCase();
+                }
+                return JSON.stringify(payload);
+            } catch (error) {
+                return body;
+            }
         }
 
         function addGameplayStudentIdToScoreBody(url, body) {
@@ -1103,7 +1136,13 @@
         }
 
         function handleQuestionResponseData(urlStr, status, data) {
-            if (urlStr.includes('save_score')) {
+            if (urlStr.includes('assessment/record-answer')) {
+                if (!data || data.success !== true) {
+                    console.error('Assessment answer recording failed:', status, data || 'No response.');
+                } else {
+                    console.log('Assessment answer recorded:', data);
+                }
+            } else if (urlStr.includes('save_score')) {
                 if (data && (data.success || data.correct !== undefined)) {
                     handleCycleCompletedEvent(data);
                 } else {
@@ -1117,6 +1156,9 @@
                     isLastQuestionReached = true;
                     console.log('⚔️ Last question in cycle reached!');
                 }
+                if (status === 200 && data && data.id) {
+                    currentAssessmentQuestion = data;
+                }
             }
         }
 
@@ -1128,13 +1170,13 @@
             if (args[1] && args[1].body !== undefined) {
                 args[1] = {
                     ...args[1],
-                    body: addGameplayStudentIdToScoreBody(args[0], args[1].body),
+                    body: normalizeAssessmentAnswerBody(args[0], addGameplayStudentIdToScoreBody(args[0], args[1].body)),
                 };
             }
             const response = await originalFetch.apply(this, args);
             try {
                 const urlStr = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url ? args[0].url : '');
-                if (urlStr.includes('save_score') || urlStr.includes('get_question')) {
+                if (urlStr.includes('save_score') || urlStr.includes('get_question') || urlStr.includes('assessment/record-answer')) {
                     const clone = response.clone();
                     clone.json().then(data => {
                         handleQuestionResponseData(urlStr, response.status, data);
@@ -1161,11 +1203,14 @@
 
         window.XMLHttpRequest.prototype.send = function(...args) {
             if (args.length > 0) {
-                args[0] = addGameplayStudentIdToScoreBody(this._reqUrl, args[0]);
+                args[0] = normalizeAssessmentAnswerBody(
+                    this._reqUrl,
+                    addGameplayStudentIdToScoreBody(this._reqUrl, args[0])
+                );
             }
             this.addEventListener('load', function() {
                 try {
-                    if (this._reqUrl && (this._reqUrl.includes('save_score') || this._reqUrl.includes('get_question'))) {
+                    if (this._reqUrl && (this._reqUrl.includes('save_score') || this._reqUrl.includes('get_question') || this._reqUrl.includes('assessment/record-answer'))) {
                         let data = null;
                         try { data = JSON.parse(this.responseText); } catch(e) {}
                         handleQuestionResponseData(this._reqUrl, this.status, data);
@@ -1919,6 +1964,46 @@
                 mistakes: mistakes,
                 subject: subject
             });
+        };
+
+        window.recordAssessmentAnswer = async function(selectedKey, questionId) {
+            if (!currentAssessmentQuestion) return { success: false, message: 'No active question.' };
+
+            const question = currentAssessmentQuestion;
+            if (questionId && Number(questionId) !== Number(question.id)) return {
+                success: false,
+                message: 'This answer does not match the active question.',
+            };
+
+            const payload = {
+                question_id: question.id,
+                class_id: question.class_id,
+                type: question.type,
+                quarter: question.quarter,
+                sequence_number: question.sequence_number,
+                selected_key: selectedKey === undefined || selectedKey === null ? '' : String(selectedKey).toUpperCase(),
+            };
+
+            try {
+                const response = await originalFetch(gameplayApiEndpoints.recordAssessmentAnswer, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'Accept': 'application/json',
+                        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                    },
+                    credentials: 'same-origin',
+                    body: JSON.stringify(payload),
+                });
+                return await response.json();
+            } catch (error) {
+                console.error('Assessment answer recording failed:', error);
+                return { success: false, message: 'Assessment answer recording failed.' };
+            }
+        };
+
+        window.recordAssessmentTimeout = function(questionId) {
+            return window.recordAssessmentAnswer('', questionId);
         };
     </script>
 </body>

@@ -98,6 +98,10 @@ Route::post('/backend/email_parent_low_grade.php', [TeacherController::class, 'e
 // GET /api/get_question?class_id=3&subject=english&type=quiz&quarter=1&answered=1,2,5
 Route::any('/api/get_question', [TeacherController::class, 'getQuestion'])->name('api.getQuestion');
 Route::any('/backend/get_question.php', [TeacherController::class, 'getQuestion']);
+Route::post('/api/assessment/record-answer', [StudentController::class, 'recordAssessmentAnswer'])
+    ->name('api.assessment.record-answer');
+Route::post('/assessment/record-answer', [StudentController::class, 'recordAssessmentAnswer'])
+    ->name('assessment.record-answer');
 Route::post('/api/quizbee/record-answer', [StudentController::class, 'recordQuizbeeAnswer'])
     ->name('api.quizbee.record-answer');
 Route::get('/backend/get_quiz_numbers.php', [TeacherController::class, 'getQuizNumbers'])

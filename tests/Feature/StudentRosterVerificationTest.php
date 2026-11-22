@@ -33,6 +33,7 @@ class StudentRosterVerificationTest extends TestCase
         Schema::create('sections', function (Blueprint $table) {
             $table->id();
             $table->string('name')->unique();
+            $table->string('enrollment_code', 6)->nullable()->unique();
             $table->timestamps();
         });
         Schema::create('student_rosters', function (Blueprint $table) {
@@ -68,9 +69,9 @@ class StudentRosterVerificationTest extends TestCase
 
         $now = now();
         DB::table('sections')->insert([
-            ['name' => 'Grade 7 - Rizal', 'created_at' => $now, 'updated_at' => $now],
-            ['name' => 'Grade 7 - Bonifacio', 'created_at' => $now, 'updated_at' => $now],
-            ['name' => 'Grade 7 - Jacinto', 'created_at' => $now, 'updated_at' => $now],
+            ['name' => 'Grade 7 - Rizal', 'enrollment_code' => '123456', 'created_at' => $now, 'updated_at' => $now],
+            ['name' => 'Grade 7 - Bonifacio', 'enrollment_code' => '234567', 'created_at' => $now, 'updated_at' => $now],
+            ['name' => 'Grade 7 - Jacinto', 'enrollment_code' => '345678', 'created_at' => $now, 'updated_at' => $now],
         ]);
     }
 
@@ -122,7 +123,7 @@ class StudentRosterVerificationTest extends TestCase
             'updated_at' => now(),
         ]);
 
-        $this->registerStudent('333333333333', 'matched@example.test', 'Grade 7 - Jacinto')
+        $this->registerStudent('333333333333', 'matched@example.test', '345678')
             ->assertRedirect('/')
             ->assertSessionHas('success', 'Registration successful! Your student record has been verified.');
         $this->assertDatabaseHas('users', [
@@ -131,7 +132,7 @@ class StudentRosterVerificationTest extends TestCase
             'is_verified' => true,
         ]);
 
-        $this->registerStudent('444444444444', 'unmatched@example.test', 'Grade 7 - Jacinto')
+        $this->registerStudent('444444444444', 'unmatched@example.test', '345678')
             ->assertRedirect('/')
             ->assertSessionHas('success', 'Registration successful! Your account is not verified against the student roster yet.');
         $this->assertDatabaseHas('users', [
@@ -143,10 +144,35 @@ class StudentRosterVerificationTest extends TestCase
 
     public function test_registration_rejects_password_without_required_character_types(): void
     {
-        $this->registerStudent('999999999999', 'weak.password@example.test', 'Grade 7 - Rizal', 'secret123')
+        $this->registerStudent('999999999999', 'weak.password@example.test', '123456', 'secret123')
             ->assertSessionHasErrors(['password']);
 
         $this->assertDatabaseMissing('users', ['lrn' => '999999999999']);
+    }
+
+    public function test_registration_rejects_invalid_section_codes(): void
+    {
+        $this->registerStudent('777777777777', 'invalid.code@example.test', '000000')
+            ->assertSessionHasErrors(['section_code']);
+
+        $this->assertDatabaseMissing('users', ['lrn' => '777777777777']);
+    }
+
+    public function test_admin_created_sections_receive_unique_six_digit_enrollment_codes(): void
+    {
+        $response = $this->withSession(['user_id' => 1, 'user_role' => 'admin'])
+            ->postJson('/backend/admin/add_section', ['name' => 'Grade 8 - Mabini'])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $code = $response->json('section.enrollment_code');
+        $this->assertMatchesRegularExpression('/^[0-9]{6}$/', $code);
+        $this->assertDatabaseHas('sections', [
+            'name' => 'Grade 8 - Mabini',
+            'enrollment_code' => $code,
+        ]);
+        $this->assertSame(1, DB::table('sections')->where('enrollment_code', $code)->count());
+        $this->assertSame(4, DB::table('sections')->whereNotNull('enrollment_code')->count());
     }
 
     public function test_admin_dashboard_shows_student_verification_status(): void
@@ -177,6 +203,8 @@ class StudentRosterVerificationTest extends TestCase
         $this->withSession(['user_id' => 1, 'user_role' => 'admin'])
             ->get('/admin/dashboard')
             ->assertOk()
+            ->assertSee('STUDENT ENROLLMENT CODE')
+            ->assertSee('123456')
             ->assertSee('VERIFIED')
             ->assertSee('NOT VERIFIED')
             ->assertSee('LRN VERIFICATION')
@@ -458,11 +486,11 @@ class StudentRosterVerificationTest extends TestCase
         $this->assertDatabaseHas('users', ['id' => $teacherId, 'role' => 'teacher']);
     }
 
-    private function registerStudent(string $lrn, string $email, string $section, string $password = 'CosPass1!')
+    private function registerStudent(string $lrn, string $email, string $sectionCode, string $password = 'CosPass1!')
     {
         return $this->post('/register', [
             'lrn' => $lrn,
-            'section' => $section,
+            'section_code' => $sectionCode,
             'first_name' => 'Test',
             'last_name' => 'Student',
             'age' => 13,

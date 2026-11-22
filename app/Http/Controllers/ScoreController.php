@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use App\Services\QuizbeeHistory;
 
 class ScoreController extends Controller
@@ -102,13 +103,15 @@ class ScoreController extends Controller
         $type      = $validated['type'] === 'assessment' ? 'quizbee' : $validated['type'];
         $classId   = $validated['class_id'] ?? null;
         if ($classId === null) {
-            $classId = DB::table('class_students')
+            $classQuery = DB::table('class_students')
                 ->join('classes', 'class_students.class_id', '=', 'classes.id')
-                ->join('users as teachers', 'classes.teacher_id', '=', 'teachers.id')
-                ->where('class_students.student_id', $studentId)
-                ->whereRaw('LOWER(TRIM(teachers.subject)) = ?', [$subject])
-                ->orderBy('classes.id')
-                ->value('classes.id');
+                ->where('class_students.student_id', $studentId);
+            if (Schema::hasColumn('users', 'subject')) {
+                $classQuery
+                    ->join('users as teachers', 'classes.teacher_id', '=', 'teachers.id')
+                    ->whereRaw('LOWER(TRIM(teachers.subject)) = ?', [$subject]);
+            }
+            $classId = $classQuery->orderBy('classes.id')->value('classes.id');
         }
         $correct   = (int) $validated['correct'];
         $total     = (int) $validated['total'];
