@@ -58,6 +58,9 @@ class PrototypeRemovalTest extends TestCase
             $table->string('choice_c');
             $table->string('choice_d');
             $table->string('answer');
+            $table->string('topic', 150)->nullable();
+            $table->string('learning_competency', 500)->nullable();
+            $table->timestamp('archived_at')->nullable();
             $table->timestamps();
         });
 

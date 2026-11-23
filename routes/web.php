@@ -76,6 +76,12 @@ Route::get('/leaderboard', [LeaderboardController::class, 'index'])->name('leade
 Route::post('/backend/delete_class.php',       [TeacherController::class, 'deleteClass']);
 Route::post('/backend/delete_question.php',    [TeacherController::class, 'deleteSubmittedQuestion']);
 Route::post('/backend/delete_question_set.php', [TeacherController::class, 'deleteSubmittedQuestionSet']);
+Route::post('/backend/archive_question.php', [TeacherController::class, 'deleteSubmittedQuestion']);
+Route::post('/backend/archive_question_set.php', [TeacherController::class, 'deleteSubmittedQuestionSet']);
+Route::post('/backend/restore_question.php', [TeacherController::class, 'restoreSubmittedQuestion']);
+Route::post('/backend/restore_question_set.php', [TeacherController::class, 'restoreSubmittedQuestionSet']);
+Route::post('/backend/update_question_tags.php', [TeacherController::class, 'updateQuestionTags']);
+Route::post('/backend/update_submitted_question.php', [TeacherController::class, 'updateSubmittedQuestion']);
 Route::post('/backend/save_questions.php',     [TeacherController::class, 'saveQuestions']);
 Route::get('/backend/get_assessment_timer', [TeacherController::class, 'getAssessmentTimer']);
 Route::post('/backend/save_assessment_timer', [TeacherController::class, 'saveAssessmentTimer']);

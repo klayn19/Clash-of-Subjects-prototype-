@@ -411,6 +411,12 @@
     .question-review-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
     .question-review-choice { padding: 8px 10px; background: var(--blue-deep); border: 1px solid var(--blue-mid); color: var(--text-muted); font-size: 13px; overflow-wrap: anywhere; }
     .question-review-choice.is-answer { border-color: var(--green); color: #8df0b2; }
+    .question-review-edit { margin-top: 12px; }
+    .question-edit-form { display: grid; gap: 12px; margin-top: 12px; }
+    .question-edit-form[hidden] { display: none !important; }
+    .question-edit-field { display: grid; gap: 6px; min-width: 0; }
+    .question-edit-field .pixel-textarea, .question-edit-field .pixel-input, .question-edit-field .pixel-select { width: 100%; margin: 0; }
+    .question-edit-status { color: var(--text-muted); font-size: 12px; }
     .question-answer-overview { display: flex; align-items: center; gap: 18px; margin-top: 14px; padding: 14px; background: var(--blue-deep); border: 1px solid var(--blue-mid); }
     .question-answer-donut { display: grid; width: 76px; height: 76px; flex: 0 0 76px; place-items: center; border-radius: 50%; background: conic-gradient(var(--green) var(--correct-rate), #c0392b 0); }
     .question-answer-donut.is-empty { background: var(--blue-mid); }
@@ -1758,6 +1764,14 @@
           <select class="pixel-select" style="width:auto;margin:0;" id="reviewQuestionNumber" onchange="filterSubmittedQuestions()">
             <option value="all">All Numbers</option>
           </select>
+          <label class="filter-label" for="reviewQuestionStatus">STATUS:</label>
+          <select class="pixel-select" style="width:auto;margin:0;" id="reviewQuestionStatus" onchange="filterSubmittedQuestions()">
+            <option value="active">Active</option>
+            <option value="archived">Archived</option>
+            <option value="all">All</option>
+          </select>
+          <label class="filter-label" for="reviewQuestionTopic">TOPIC:</label>
+          <input class="pixel-input" style="width:180px;margin:0;" id="reviewQuestionTopic" type="search" placeholder="Filter topic" oninput="filterSubmittedQuestions()">
         </div>
         <div class="class-grid" id="submittedQuestionSets">
           @forelse($submittedQuestionSets as $setIndex => $reviewSet)
@@ -1774,6 +1788,8 @@
                 data-subject="{{ strtolower($submittedQuestion->subject) }}"
                 data-quarter="{{ $submittedQuestion->quarter }}"
                 data-sequence-number="{{ $submittedQuestion->sequence_number }}"
+                data-archived="{{ $submittedQuestion->archived_at ? '1' : '0' }}"
+                data-topic="{{ strtolower($reviewSet->questions->pluck('topic')->filter()->unique()->join(' ')) }}"
                 aria-controls="submittedQuestionDetails-{{ $setIndex }}"
                 aria-expanded="false"
                 onclick="openSubmittedQuestionSet({{ $setIndex }}, this)">
@@ -1784,10 +1800,13 @@
                 <span class="class-label">{{ ucfirst($submittedQuestion->subject) }} · {{ $submittedQuestion->class_name }}</span>
                 <span class="question-set-count">{{ $reviewSet->questions->count() }} QUESTION(S)</span>
                 <span class="class-label">Quarter {{ $submittedQuestion->quarter }}</span>
+                @if($submittedQuestion->archived_at)
+                  <span class="question-review-tag">ARCHIVED</span>
+                @endif
               </button>
-              <button type="button" class="pixel-btn pixel-btn-red question-set-delete"
-                onclick="deleteSubmittedQuestionSet(event, this)">
-                ✕ DELETE SET
+              <button type="button" class="pixel-btn {{ $submittedQuestion->archived_at ? '' : 'pixel-btn-red' }} question-set-delete"
+                onclick="{{ $submittedQuestion->archived_at ? 'restoreSubmittedQuestionSet' : 'archiveSubmittedQuestionSet' }}(event, this)">
+                {{ $submittedQuestion->archived_at ? '↩ RESTORE SET' : 'ARCHIVE SET' }}
               </button>
             </div>
           @empty
@@ -1809,19 +1828,64 @@
               <article class="question-review-card">
                 <div class="question-review-meta">
                   <span class="question-review-tag">QUESTION {{ $questionIndex + 1 }}</span>
+                  @if($submittedQuestion->topic)
+                    <span class="question-review-tag" data-question-topic>TOPIC: {{ $submittedQuestion->topic }}</span>
+                  @endif
+                  @if($submittedQuestion->archived_at)
+                    <span class="question-review-tag">ARCHIVED</span>
+                  @endif
                 </div>
-                <div class="question-review-prompt">{{ $submittedQuestion->question }}</div>
-                <div class="question-review-choices">
-                  @foreach(['A', 'B', 'C', 'D'] as $choiceLetter)
-                    @php $choiceColumn = 'choice_' . strtolower($choiceLetter); @endphp
-                    <div class="question-review-choice {{ strtoupper($submittedQuestion->answer) === $choiceLetter ? 'is-answer' : '' }}">
-                      <strong>{{ $choiceLetter }}.</strong> {{ $submittedQuestion->$choiceColumn }}
-                      @if(strtoupper($submittedQuestion->answer) === $choiceLetter)
-                        <strong>✓ Correct answer</strong>
-                      @endif
-                    </div>
-                  @endforeach
+                <div class="filter-row" style="gap:8px;margin:10px 0;">
+                  <label class="question-set-field">
+                    <span class="filter-label">TOPIC:</span>
+                    <input class="pixel-input question-tag-topic" maxlength="150" value="{{ $submittedQuestion->topic }}" placeholder="e.g. Fractions">
+                  </label>
+                  <button type="button" class="pixel-btn pixel-btn-outline" onclick="saveQuestionTags(this, {{ $submittedQuestion->id }})">SAVE TAGS</button>
+                  <span class="question-tag-status" role="status" aria-live="polite"></span>
                 </div>
+                <div class="question-review-display">
+                  <div class="question-review-prompt">{{ $submittedQuestion->question }}</div>
+                  <div class="question-review-choices">
+                    @foreach(['A', 'B', 'C', 'D'] as $choiceLetter)
+                      @php $choiceColumn = 'choice_' . strtolower($choiceLetter); @endphp
+                      <div class="question-review-choice {{ strtoupper($submittedQuestion->answer) === $choiceLetter ? 'is-answer' : '' }}">
+                        <strong>{{ $choiceLetter }}.</strong> {{ $submittedQuestion->$choiceColumn }}
+                        @if(strtoupper($submittedQuestion->answer) === $choiceLetter)
+                          <strong>✓ Correct answer</strong>
+                        @endif
+                      </div>
+                    @endforeach
+                  </div>
+                </div>
+                <button type="button" class="pixel-btn pixel-btn-outline question-review-edit" onclick="editSubmittedQuestion(this)">EDIT QUESTION</button>
+                <form class="question-edit-form" hidden onsubmit="saveSubmittedQuestion(event, this, {{ $submittedQuestion->id }})">
+                  <label class="question-edit-field">
+                    <span class="filter-label">QUESTION:</span>
+                    <textarea class="pixel-textarea question-edit-prompt" name="question" maxlength="10000" required>{{ $submittedQuestion->question }}</textarea>
+                  </label>
+                  <div class="question-review-choices question-edit-choices">
+                    @foreach(['A', 'B', 'C', 'D'] as $choiceLetter)
+                      @php $choiceColumn = 'choice_' . strtolower($choiceLetter); @endphp
+                      <label class="question-edit-field">
+                        <span class="filter-label">{{ $choiceLetter }}:</span>
+                        <input class="pixel-input" name="{{ $choiceColumn }}" maxlength="255" value="{{ $submittedQuestion->$choiceColumn }}" required>
+                      </label>
+                    @endforeach
+                  </div>
+                  <label class="question-edit-field">
+                    <span class="filter-label">CORRECT ANSWER:</span>
+                    <select class="pixel-select" name="answer" required>
+                      @foreach(['A', 'B', 'C', 'D'] as $answerLetter)
+                        <option value="{{ $answerLetter }}" {{ strtoupper($submittedQuestion->answer) === $answerLetter ? 'selected' : '' }}>{{ $answerLetter }}</option>
+                      @endforeach
+                    </select>
+                  </label>
+                  <div class="btn-row">
+                    <button type="submit" class="pixel-btn">SAVE QUESTION</button>
+                    <button type="button" class="pixel-btn pixel-btn-outline" onclick="cancelSubmittedQuestionEdit(this)">CANCEL</button>
+                    <span class="question-edit-status" role="status" aria-live="polite"></span>
+                  </div>
+                </form>
                 @if($reviewType === 'quizbee')
                   @php
                     $correctStudentCount = $submittedQuestion->correct_student_count;
@@ -1833,6 +1897,7 @@
                       : 0;
                   @endphp
                   <div class="question-answer-overview"
+                    data-section-answer-overview="{{ $submittedQuestion->section ?: $submittedQuestion->class_name }}"
                     data-correct-students="{{ $correctStudentCount }}"
                     data-incorrect-students="{{ $incorrectStudentCount }}"
                     data-answered-students="{{ $answeredStudentCount }}"
@@ -1878,15 +1943,15 @@
                       </div>
                     </div>
                     @if($sectionAnsweredCount === 0 && $sectionUnansweredCount === 0)
-                      <p class="question-answer-empty">First-take counts begin after this update; no student answers have been recorded yet for {{ $sectionLabel }}.</p>
+                      <p class="question-answer-empty" data-section-answer-empty="{{ $sectionLabel }}">First-take counts begin after this update; no student answers have been recorded yet for {{ $sectionLabel }}.</p>
                     @endif
                   @endforeach
                 @else
                   <p class="question-answer-empty">Individual answers are not recorded for this question type.</p>
                 @endif
-                <button type="button" class="pixel-btn pixel-btn-red question-review-delete"
-                  onclick="deleteSubmittedQuestion(this, {{ $submittedQuestion->id }}, {{ $setIndex }})">
-                  ✕ DELETE QUESTION
+                <button type="button" class="pixel-btn {{ $submittedQuestion->archived_at ? '' : 'pixel-btn-red' }} question-review-delete"
+                  onclick="{{ $submittedQuestion->archived_at ? 'restoreSubmittedQuestion' : 'archiveSubmittedQuestion' }}(this, {{ $submittedQuestion->id }})">
+                  {{ $submittedQuestion->archived_at ? '↩ RESTORE QUESTION' : 'ARCHIVE QUESTION' }}
                 </button>
               </article>
             @endforeach
@@ -1944,6 +2009,12 @@
               <div class="choice-row"><span class="choice-label">C:</span><input class="pixel-input" style="margin:0;" placeholder="Choice C"></div>
               <div class="choice-row"><span class="choice-label">D:</span><input class="pixel-input" style="margin:0;" placeholder="Choice D"></div>
             </div>
+            <div class="filter-row">
+              <label class="question-set-field">
+                <span class="filter-label">TOPIC:</span>
+                <input class="pixel-input question-topic-input" maxlength="150" placeholder="e.g. Fractions">
+              </label>
+            </div>
             <div class="filter-row" style="gap:8px;">
               <span class="filter-label">ANSWER:</span>
               <select class="pixel-select" style="width:auto;margin:0;">
@@ -1961,7 +2032,7 @@
           <button type="button" class="pixel-btn pixel-btn-outline" onclick="document.getElementById('assessmentCsvFile').click()" {{ $assignedSubject ? '' : 'disabled' }}>UPLOAD CSV</button>
           <button type="button" class="pixel-btn pixel-btn-outline" onclick="downloadQuestionCsvTemplate()">CSV TEMPLATE</button>
           <span id="assessmentItems" style="font-size:16px;color:var(--text-muted);letter-spacing:0.06em;">Items: add questions to the live preview</span>
-          <span style="font-size:12px;color:var(--text-muted);">SUBMIT saves these questions to every selected class; CSV imports append and manual sets replace.</span>
+          <span style="font-size:12px;color:var(--text-muted);">Topic tags are optional. CSV imports append; manual sets replace active items. Similar questions will require confirmation.</span>
         </div>
 
         <div class="question-preview" id="assessmentPreview" aria-label="QuizBee question preview">
@@ -2051,6 +2122,12 @@
               <div class="choice-row"><span class="choice-label">C:</span><input class="pixel-input" style="margin:0;" placeholder="Choice C"></div>
               <div class="choice-row"><span class="choice-label">D:</span><input class="pixel-input" style="margin:0;" placeholder="Choice D"></div>
             </div>
+            <div class="filter-row">
+              <label class="question-set-field">
+                <span class="filter-label">TOPIC:</span>
+                <input class="pixel-input question-topic-input" maxlength="150" placeholder="e.g. Fractions">
+              </label>
+            </div>
             <div class="filter-row" style="gap:8px;">
               <span class="filter-label">ANSWER:</span>
               <select class="pixel-select" style="width:auto;margin:0;">
@@ -2068,7 +2145,7 @@
           <button type="button" class="pixel-btn pixel-btn-outline" onclick="document.getElementById('examCsvFile').click()" {{ $assignedSubject ? '' : 'disabled' }}>UPLOAD CSV</button>
           <button type="button" class="pixel-btn pixel-btn-outline" onclick="downloadQuestionCsvTemplate()">CSV TEMPLATE</button>
           <span id="examItems" style="font-size:16px;color:var(--text-muted);letter-spacing:0.06em;">Items: add questions to the live preview</span>
-          <span style="font-size:12px;color:var(--text-muted);">SUBMIT saves these questions to every selected class; CSV imports append and manual sets replace.</span>
+          <span style="font-size:12px;color:var(--text-muted);">Topic tags are optional. CSV imports append; manual sets replace active items. Similar questions will require confirmation.</span>
         </div>
 
         <div class="question-preview" id="examPreview" aria-label="Exam question preview">
@@ -2158,6 +2235,12 @@
               <div class="choice-row"><span class="choice-label">C:</span><input class="pixel-input" style="margin:0;" placeholder="Choice C"></div>
               <div class="choice-row"><span class="choice-label">D:</span><input class="pixel-input" style="margin:0;" placeholder="Choice D"></div>
             </div>
+            <div class="filter-row">
+              <label class="question-set-field">
+                <span class="filter-label">TOPIC:</span>
+                <input class="pixel-input question-topic-input" maxlength="150" placeholder="e.g. Fractions">
+              </label>
+            </div>
             <div class="filter-row" style="gap:8px;">
               <span class="filter-label">ANSWER:</span>
               <select class="pixel-select" style="width:auto;margin:0;">
@@ -2175,7 +2258,7 @@
           <button type="button" class="pixel-btn pixel-btn-outline" onclick="document.getElementById('quizCsvFile').click()" {{ $assignedSubject ? '' : 'disabled' }}>UPLOAD CSV</button>
           <button type="button" class="pixel-btn pixel-btn-outline" onclick="downloadQuestionCsvTemplate()">CSV TEMPLATE</button>
           <span id="quizItems" style="font-size:16px;color:var(--text-muted);letter-spacing:0.06em;">Items: add questions to the live preview</span>
-          <span style="font-size:12px;color:var(--text-muted);">SUBMIT saves these questions to every selected class; CSV imports append and manual sets replace.</span>
+          <span style="font-size:12px;color:var(--text-muted);">Topic tags are optional. CSV imports append; manual sets replace active items. Similar questions will require confirmation.</span>
         </div>
 
         <div class="question-preview" id="quizPreview" aria-label="Quiz question preview">
@@ -2458,8 +2541,14 @@ function filterSubmittedQuestions() {
   const typeFilter = document.getElementById('reviewQuestionType').value;
   const sectionFilter = document.getElementById('reviewQuestionSection').value;
   const quarterFilter = document.getElementById('reviewQuestionQuarter').value;
+  const statusFilter = document.getElementById('reviewQuestionStatus').value;
+  const topicFilter = document.getElementById('reviewQuestionTopic').value.trim().toLowerCase();
   const numberFilter = document.getElementById('reviewQuestionNumber');
   const cards = [...document.querySelectorAll('.question-set-card')];
+  document.querySelectorAll('[data-section-answer-overview], [data-section-answer-empty]').forEach(stats => {
+    const section = stats.dataset.sectionAnswerOverview || stats.dataset.sectionAnswerEmpty || '';
+    stats.hidden = sectionFilter !== 'all' && section.trim().toLowerCase() !== sectionFilter.trim().toLowerCase();
+  });
   const numberOptions = [...new Set(cards
     .filter(card => ['quiz', 'exam'].includes(card.dataset.questionType)
       && (typeFilter === 'all' || card.dataset.questionType === typeFilter))
@@ -2477,12 +2566,17 @@ function filterSubmittedQuestions() {
 
   cards.forEach(card => {
     const matchesType = typeFilter === 'all' || card.dataset.questionType === typeFilter;
-    const matchesSection = sectionFilter === 'all' || card.dataset.section === sectionFilter;
+    const matchesSection = sectionFilter === 'all'
+      || (card.dataset.section || '').trim().toLowerCase() === sectionFilter.trim().toLowerCase();
     const matchesQuarter = quarterFilter === 'all' || card.dataset.quarter === quarterFilter;
+    const matchesStatus = statusFilter === 'all'
+      || (statusFilter === 'archived' ? card.dataset.archived === '1' : card.dataset.archived === '0');
+    const matchesTopic = !topicFilter || (card.dataset.topic || '').includes(topicFilter);
     const matchesNumber = activeNumberFilter === 'all'
       || (typeFilter === 'quizbee' && card.dataset.questionType === 'quizbee')
       || (card.dataset.questionType !== 'quizbee' && card.dataset.sequenceNumber === activeNumberFilter);
-    const matches = matchesType && matchesSection && matchesQuarter && matchesNumber;
+    const matches = matchesType && matchesSection && matchesQuarter && matchesNumber
+      && matchesStatus && matchesTopic;
     const wrapper = card.closest('.question-set-wrapper');
     if (wrapper) wrapper.hidden = !matches;
     if (matches) visibleCount++;
@@ -2513,78 +2607,222 @@ function closeSubmittedQuestionSet() {
   });
 }
 
-async function deleteSubmittedQuestion(button, questionId, setIndex) {
+async function saveQuestionTags(button, questionId) {
+  const card = button.closest('.question-review-card');
+  if (!card) return;
+  const topic = card.querySelector('.question-tag-topic').value.trim();
+  const status = card.querySelector('.question-tag-status');
+  button.disabled = true;
+  status.textContent = 'Saving tags...';
+  status.style.color = 'var(--gold)';
+
+  try {
+    const response = await fetch('/backend/update_question_tags.php', {
+      method: 'POST',
+      headers: fetchConfig.headers,
+      body: JSON.stringify({
+        question_id: questionId,
+        topic: topic || null
+      })
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.message || 'Could not save curriculum tags.');
+    }
+
+    const meta = card.querySelector('.question-review-meta');
+    const updateTag = (selector, label, value, dataAttribute) => {
+      let tag = meta.querySelector(selector);
+      if (!value) {
+        tag?.remove();
+        return;
+      }
+      if (!tag) {
+        tag = document.createElement('span');
+        tag.className = 'question-review-tag';
+        tag.setAttribute(dataAttribute, '');
+        meta.appendChild(tag);
+      }
+      tag.textContent = `${label}: ${value}`;
+    };
+    updateTag('[data-question-topic]', 'TOPIC', topic, 'data-question-topic');
+
+    const details = card.closest('.question-review-details');
+    const setCard = [...document.querySelectorAll('.question-set-card')]
+      .find(item => item.getAttribute('aria-controls') === details?.id);
+    if (setCard && details) {
+      setCard.dataset.topic = [...details.querySelectorAll('.question-tag-topic')]
+        .map(input => input.value.trim().toLowerCase()).filter(Boolean).join(' ');
+    }
+    status.textContent = 'Topic tag saved.';
+    status.style.color = 'var(--green)';
+    filterSubmittedQuestions();
+  } catch (error) {
+    status.textContent = error.message || 'Could not save curriculum tags.';
+    status.style.color = 'var(--red)';
+    console.error('saveQuestionTags error:', error);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function editSubmittedQuestion(button) {
+  const card = button.closest('.question-review-card');
+  if (!card) return;
+  const form = card.querySelector('.question-edit-form');
+  const display = card.querySelector('.question-review-display');
+  if (!form || !display) return;
+  form.reset();
+  form.querySelector('.question-edit-status').textContent = '';
+  display.hidden = true;
+  form.hidden = false;
+  button.hidden = true;
+  form.querySelector('[name="question"]').focus();
+}
+
+function cancelSubmittedQuestionEdit(button) {
+  const form = button.closest('.question-edit-form');
+  const card = form?.closest('.question-review-card');
+  if (!form || !card) return;
+  form.reset();
+  form.querySelector('.question-edit-status').textContent = '';
+  form.hidden = true;
+  card.querySelector('.question-review-display').hidden = false;
+  card.querySelector('.question-review-edit').hidden = false;
+}
+
+async function saveSubmittedQuestion(event, form, questionId) {
+  event.preventDefault();
+  const card = form.closest('.question-review-card');
+  const status = form.querySelector('.question-edit-status');
+  const saveButton = form.querySelector('[type="submit"]');
+  if (!card || !status || !saveButton) return;
+
+  const payload = Object.fromEntries(new FormData(form).entries());
+  payload.question_id = questionId;
+  status.textContent = 'Saving question...';
+  status.style.color = 'var(--gold)';
+  saveButton.disabled = true;
+
+  try {
+    const response = await fetch('/backend/update_submitted_question.php', {
+      method: 'POST',
+      headers: fetchConfig.headers,
+      body: JSON.stringify(payload)
+    });
+    const result = await response.json();
+    if (!response.ok || !result.success) {
+      throw new Error(result.message || 'Could not save the question.');
+    }
+
+    const answer = String(payload.answer).toUpperCase();
+    card.querySelector('.question-review-prompt').textContent = payload.question;
+    const choices = card.querySelector('.question-review-choices');
+    choices.replaceChildren();
+    ['A', 'B', 'C', 'D'].forEach(letter => {
+      const choice = document.createElement('div');
+      choice.className = 'question-review-choice';
+      if (answer === letter) choice.classList.add('is-answer');
+      const label = document.createElement('strong');
+      label.textContent = `${letter}.`;
+      choice.append(label, document.createTextNode(` ${payload[`choice_${letter.toLowerCase()}`]}`));
+      if (answer === letter) {
+        const correct = document.createElement('strong');
+        correct.textContent = ' ✓ Correct answer';
+        choice.appendChild(correct);
+      }
+      choices.appendChild(choice);
+    });
+
+    form.querySelector('[name="question"]').defaultValue = payload.question;
+    ['choice_a', 'choice_b', 'choice_c', 'choice_d'].forEach(name => {
+      form.querySelector(`[name="${name}"]`).defaultValue = payload[name];
+    });
+    [...form.querySelector('[name="answer"]').options].forEach(option => {
+      option.defaultSelected = option.value === answer;
+    });
+
+    form.hidden = true;
+    card.querySelector('.question-review-display').hidden = false;
+    const editButton = card.querySelector('.question-review-edit');
+    editButton.hidden = false;
+    editButton.textContent = 'QUESTION SAVED';
+    status.textContent = 'Question saved.';
+    status.style.color = 'var(--green)';
+    window.setTimeout(() => {
+      if (editButton.isConnected) editButton.textContent = 'EDIT QUESTION';
+    }, 2000);
+  } catch (error) {
+    status.textContent = error.message || 'Could not save the question.';
+    status.style.color = 'var(--red)';
+    console.error('saveSubmittedQuestion error:', error);
+  } finally {
+    saveButton.disabled = false;
+  }
+}
+
+async function updateSubmittedQuestionArchive(button, questionId, archived) {
   const card = button.closest('.question-review-card');
   const questionText = card ? card.querySelector('.question-review-prompt')?.textContent.trim() : '';
-  if (!await showAppDialog(`Delete this question${questionText ? `: "${questionText}"` : ''}? This cannot be undone.`, {
-    title: 'DELETE QUESTION',
+  const action = archived ? 'archive' : 'restore';
+  if (!await showAppDialog(`${archived ? 'Archive' : 'Restore'} this question${questionText ? `: "${questionText}"` : ''}? ${archived ? 'It will stop appearing in student question pools; its history will be kept.' : 'It will become available to students again.'}`, {
+    title: `${archived ? 'ARCHIVE' : 'RESTORE'} QUESTION`,
     confirm: true,
-    confirmLabel: 'DELETE',
-    danger: true
+    confirmLabel: archived ? 'ARCHIVE' : 'RESTORE',
+    danger: archived
   })) return;
 
   button.disabled = true;
   try {
-    const response = await fetch('/backend/delete_question.php', {
+    const response = await fetch(`/backend/${action}_question.php`, {
       method: 'POST',
       headers: fetchConfig.headers,
       body: JSON.stringify({ question_id: questionId })
     });
     const result = await response.json();
     if (!response.ok || !result.success) {
-      throw new Error(result.message || 'Could not delete the question.');
+      throw new Error(result.message || `Could not ${action} the question.`);
     }
 
-    const details = document.getElementById(`submittedQuestionDetails-${setIndex}`);
-    const setCard = [...document.querySelectorAll('.question-set-card')]
-      .find(item => item.getAttribute('aria-controls') === `submittedQuestionDetails-${setIndex}`);
-    if (!card || !details || !setCard) return;
-
-    card.remove();
-    const remainingQuestions = details.querySelectorAll('.question-review-card');
-    if (remainingQuestions.length === 0) {
-      details.remove();
-      setCard.closest('.question-set-wrapper')?.remove();
-      const setGrid = document.getElementById('submittedQuestionSets');
-      if (setGrid.querySelectorAll('.question-set-card').length === 0) {
-        const emptyMessage = document.createElement('p');
-        emptyMessage.className = 'question-review-empty';
-        emptyMessage.textContent = 'You have not submitted any questions yet.';
-        setGrid.appendChild(emptyMessage);
-      }
-    } else {
-      const count = setCard.querySelector('.question-set-count');
-      if (count) count.textContent = `${remainingQuestions.length} QUESTION(S)`;
-      remainingQuestions.forEach((questionCard, index) => {
-        const tag = questionCard.querySelector('.question-review-tag');
-        if (tag) tag.textContent = `QUESTION ${index + 1}`;
-      });
-    }
-    filterSubmittedQuestions();
+    await showAppDialog(`Question ${archived ? 'archived' : 'restored'} successfully.`, {
+      title: 'QUESTION UPDATED'
+    });
+    window.location.reload();
   } catch (error) {
-    await showAppDialog(error.message || 'Could not delete the question. Please try again.', { title: 'QUESTION DELETE FAILED' });
-    console.error('deleteSubmittedQuestion error:', error);
+    await showAppDialog(error.message || `Could not ${action} the question. Please try again.`, {
+      title: `QUESTION ${archived ? 'ARCHIVE' : 'RESTORE'} FAILED`
+    });
+    console.error('updateSubmittedQuestionArchive error:', error);
     button.disabled = false;
   }
 }
 
-async function deleteSubmittedQuestionSet(event, button) {
+function archiveSubmittedQuestion(button, questionId) {
+  return updateSubmittedQuestionArchive(button, questionId, true);
+}
+
+function restoreSubmittedQuestion(button, questionId) {
+  return updateSubmittedQuestionArchive(button, questionId, false);
+}
+
+async function updateSubmittedQuestionSetArchive(event, button, archived) {
   event.stopPropagation();
   const setCard = button.closest('.question-set-wrapper')?.querySelector('.question-set-card');
   if (!setCard) return;
 
   const typeLabel = setCard.querySelector('.question-set-type')?.textContent.trim() || 'question';
   const setNumber = setCard.dataset.sequenceNumber;
-  if (!await showAppDialog(`Delete this ${typeLabel} set${setNumber ? ` #${setNumber}` : ''} and all of its questions? This cannot be undone.`, {
-    title: 'DELETE QUESTION SET',
+  const action = archived ? 'archive' : 'restore';
+  if (!await showAppDialog(`${archived ? 'Archive' : 'Restore'} this ${typeLabel} set${setNumber ? ` #${setNumber}` : ''} and all of its questions? ${archived ? 'Student access will stop, but question history will be kept.' : 'The questions will become available to students again.'}`, {
+    title: `${archived ? 'ARCHIVE' : 'RESTORE'} QUESTION SET`,
     confirm: true,
-    confirmLabel: 'DELETE',
-    danger: true
+    confirmLabel: archived ? 'ARCHIVE' : 'RESTORE',
+    danger: archived
   })) return;
 
   button.disabled = true;
   try {
-    const response = await fetch('/backend/delete_question_set.php', {
+    const response = await fetch(`/backend/${action}_question_set.php`, {
       method: 'POST',
       headers: fetchConfig.headers,
       body: JSON.stringify({
@@ -2597,27 +2835,28 @@ async function deleteSubmittedQuestionSet(event, button) {
     });
     const result = await response.json();
     if (!response.ok || !result.success) {
-      throw new Error(result.message || 'Could not delete the question set.');
+      throw new Error(result.message || `Could not ${action} the question set.`);
     }
 
-    const detailsId = setCard.getAttribute('aria-controls');
-    const details = detailsId ? document.getElementById(detailsId) : null;
-    if (details) details.remove();
-    setCard.closest('.question-set-wrapper')?.remove();
-
-    const setGrid = document.getElementById('submittedQuestionSets');
-    if (setGrid.querySelectorAll('.question-set-card').length === 0) {
-      const emptyMessage = document.createElement('p');
-      emptyMessage.className = 'question-review-empty';
-      emptyMessage.textContent = 'You have not submitted any questions yet.';
-      setGrid.appendChild(emptyMessage);
-    }
-    filterSubmittedQuestions();
+    await showAppDialog(`Question set ${archived ? 'archived' : 'restored'} successfully.`, {
+      title: 'QUESTION SET UPDATED'
+    });
+    window.location.reload();
   } catch (error) {
-    await showAppDialog(error.message || 'Could not delete the question set. Please try again.', { title: 'QUESTION SET DELETE FAILED' });
-    console.error('deleteSubmittedQuestionSet error:', error);
+    await showAppDialog(error.message || `Could not ${action} the question set. Please try again.`, {
+      title: `QUESTION SET ${archived ? 'ARCHIVE' : 'RESTORE'} FAILED`
+    });
+    console.error('updateSubmittedQuestionSetArchive error:', error);
     button.disabled = false;
   }
+}
+
+function archiveSubmittedQuestionSet(event, button) {
+  return updateSubmittedQuestionSetArchive(event, button, true);
+}
+
+function restoreSubmittedQuestionSet(event, button) {
+  return updateSubmittedQuestionSetArchive(event, button, false);
 }
 
 function openModal(id) { document.getElementById(id).classList.add('open'); }
@@ -3128,7 +3367,7 @@ async function viewStudentScore(studentId, studentName) {
 
 // DELETE CLASS
 async function deleteClass(classId, className) {
-  if (!await showAppDialog(`Are you sure you want to drop the class "${className}"? This will also remove all questions and scores associated with it.`, {
+  if (!await showAppDialog(`Are you sure you want to drop the class "${className}"? Its questions will be archived, while scores and class settings will be removed.`, {
     title: 'DELETE CLASS',
     confirm: true,
     confirmLabel: 'DELETE',
@@ -3417,6 +3656,13 @@ function updateQuestionPreview(type) {
     questionText.textContent = question.question || 'Question text not entered yet.';
     card.appendChild(questionText);
 
+    if (question.topic) {
+      const tags = document.createElement('p');
+      tags.className = 'question-preview-meta';
+      tags.textContent = 'TOPIC: ' + question.topic;
+      card.appendChild(tags);
+    }
+
     const choices = document.createElement('div');
     choices.className = 'question-preview-choices';
     ['A', 'B', 'C', 'D'].forEach((letter, choiceIndex) => {
@@ -3464,7 +3710,8 @@ function addQuestion(type) {
   }
 
   const textarea = block.querySelector('textarea.pixel-textarea');
-  const inputs = [...block.querySelectorAll('input.pixel-input')];
+  const inputs = [...block.querySelector('.choices-grid').querySelectorAll('input.pixel-input')];
+  const topicInput = block.querySelector('.question-topic-input');
   const answer = block.querySelector('select.pixel-select');
   const question = textarea ? textarea.value.trim() : '';
   const choices = inputs.map(input => input.value.trim());
@@ -3482,7 +3729,12 @@ function addQuestion(type) {
     return;
   }
 
-  const updatedQuestion = { question, choices, answer: answer ? answer.value : 'A' };
+  const updatedQuestion = {
+    question,
+    choices,
+    answer: answer ? answer.value : 'A',
+    topic: topicInput ? topicInput.value.trim() : ''
+  };
   if (editingQuestionIndex[type] === null) {
     questionDrafts[type].push(updatedQuestion);
   } else {
@@ -3495,6 +3747,7 @@ function addQuestion(type) {
     field.value = '';
     field.style.borderColor = 'var(--blue-mid)';
   });
+  if (topicInput) topicInput.value = '';
   if (answer) answer.value = 'A';
   statusEl.textContent = `✔ ${questionDrafts[type].length} question(s) ready to submit.`;
   statusEl.style.color = 'var(--green)';
@@ -3516,13 +3769,14 @@ function editQuestion(type, index) {
   if (!question || !block) return;
 
   const textarea = block.querySelector('textarea.pixel-textarea');
-  const inputs = [...block.querySelectorAll('input.pixel-input')];
+  const inputs = [...block.querySelector('.choices-grid').querySelectorAll('input.pixel-input')];
   const answer = block.querySelector('select.pixel-select');
   textarea.value = question.question;
   inputs.forEach((input, choiceIndex) => {
     input.value = question.choices[choiceIndex] || '';
     input.style.borderColor = 'var(--blue-mid)';
   });
+  block.querySelector('.question-topic-input').value = question.topic || '';
   if (answer) answer.value = question.answer;
   editingQuestionIndex[type] = index;
   updateQuestionAction(type);
@@ -3555,8 +3809,8 @@ function cancelQuestionEdit(type) {
 
 function downloadQuestionCsvTemplate() {
   const csv = [
-    'question,choice_a,choice_b,choice_c,choice_d,answer',
-    '"What is 2 + 2?","3","4","5","6","B"',
+    'question,choice_a,choice_b,choice_c,choice_d,answer,topic',
+    '"What is 2 + 2?","3","4","5","6","B","Addition"',
   ].join('\r\n');
   const url = URL.createObjectURL(new Blob(['\uFEFF', csv], { type: 'text/csv;charset=utf-8;' }));
   const link = document.createElement('a');
@@ -3670,11 +3924,16 @@ function uploadQuestionCsv(type, fileInput) {
       const headers = rows[0].map(header => header.trim().toLowerCase());
       if (new Set(headers).size !== headers.length) throw new Error('CSV header contains duplicate column names.');
       const requiredHeaders = ['question', 'choice_a', 'choice_b', 'choice_c', 'choice_d', 'answer'];
+      const optionalHeaders = ['topic'];
       const indexes = {};
       requiredHeaders.forEach(header => {
         const index = headers.indexOf(header);
         if (index === -1) throw new Error(`CSV is missing the required column: ${header}.`);
         indexes[header] = index;
+      });
+      optionalHeaders.forEach(header => {
+        const index = headers.indexOf(header);
+        if (index !== -1) indexes[header] = index;
       });
 
       const importedQuestions = [];
@@ -3689,6 +3948,9 @@ function uploadQuestionCsv(type, fileInput) {
         requiredHeaders.forEach(header => {
           values[header] = record[indexes[header]].trim();
         });
+        optionalHeaders.forEach(header => {
+          values[header] = indexes[header] === undefined ? '' : record[indexes[header]].trim();
+        });
         for (const header of ['question', 'choice_a', 'choice_b', 'choice_c', 'choice_d']) {
           if (!values[header]) throw new Error(`CSV row ${displayRow} is missing ${header}.`);
         }
@@ -3696,6 +3958,7 @@ function uploadQuestionCsv(type, fileInput) {
         for (const header of ['choice_a', 'choice_b', 'choice_c', 'choice_d']) {
           if (values[header].length > 255) throw new Error(`CSV row ${displayRow} ${header} exceeds 255 characters.`);
         }
+        if (values.topic.length > 150) throw new Error(`CSV row ${displayRow} topic exceeds 150 characters.`);
         values.answer = values.answer.toUpperCase();
         if (!['A', 'B', 'C', 'D'].includes(values.answer)) {
           throw new Error(`CSV row ${displayRow} answer must be A, B, C, or D.`);
@@ -3703,7 +3966,8 @@ function uploadQuestionCsv(type, fileInput) {
         importedQuestions.push({
           question: values.question,
           choices: [values.choice_a, values.choice_b, values.choice_c, values.choice_d],
-          answer: values.answer
+          answer: values.answer,
+          topic: values.topic
         });
         if (importedQuestions.length > 500) throw new Error('A CSV may contain no more than 500 questions.');
       }
@@ -3761,7 +4025,8 @@ async function submitQuestions(type) {
     choice_b: question.choices[1],
     choice_c: question.choices[2],
     choice_d: question.choices[3],
-    answer: question.answer
+    answer: question.answer,
+    topic: question.topic || null
   }));
   if (questions.length === 0) {
     statusEl.textContent = '⚠ Add a question to the live preview before submitting.';
@@ -3787,7 +4052,7 @@ async function submitQuestions(type) {
       if (submitBtn) submitBtn.disabled = false;
       return;
     }
-    const payload = {
+    let payload = {
       type: type === 'assessment' ? 'quizbee' : type,
       subject,
       quarter,
@@ -3796,12 +4061,42 @@ async function submitQuestions(type) {
       append: hasImportedCsv[type],
       questions
     };
-    const res  = await fetch('/backend/save_questions.php', {
+    let res = await fetch('/backend/save_questions.php', {
       method:  'POST',
       headers: fetchConfig.headers,
       body:    JSON.stringify(payload),
     });
-    const data = await res.json();
+    let data = await res.json();
+    if (res.status === 409 && Array.isArray(data.duplicate_warnings)) {
+      const examples = data.duplicate_warnings.map(warning =>
+        `Row ${warning.row} in ${warning.class}: ${warning.kind} match${warning.matched_row ? ` with row ${warning.matched_row}` : ` (question #${warning.question_id})`}`
+      ).join('\n');
+      const proceed = await showAppDialog(
+        `${data.duplicate_count} possible duplicate(s) were found in this subject, quarter, and set.\n\n${examples}\n\nImport them anyway?`,
+        {
+          title: 'POSSIBLE DUPLICATES',
+          confirm: true,
+          confirmLabel: 'IMPORT ANYWAY'
+        }
+      );
+      if (!proceed) {
+        statusEl.textContent = 'Import canceled. Review the duplicate warnings or submit again to keep intentional repeats.';
+        statusEl.style.color = 'var(--gold)';
+        return;
+      }
+
+      payload = { ...payload, confirm_duplicates: true };
+      res = await fetch('/backend/save_questions.php', {
+        method: 'POST',
+        headers: fetchConfig.headers,
+        body: JSON.stringify(payload)
+      });
+      data = await res.json();
+    }
+
+    if (!res.ok) {
+      throw new Error(data.message || 'Could not save the questions.');
+    }
     if (data.success) {
       statusEl.textContent = `✔ ${data.message || `${data.inserted} question(s) saved!`}` + (data.skipped > 0 ? ` (${data.skipped} skipped)` : '');
       statusEl.style.color = 'var(--green)';

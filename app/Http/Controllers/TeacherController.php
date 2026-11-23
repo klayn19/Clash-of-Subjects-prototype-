@@ -33,6 +33,7 @@ class TeacherController extends Controller
             strtolower(trim((string) $question->question)),
             ...array_map(fn ($choice) => strtolower(trim($choice)), array_values($choices)),
             QuestionAnswer::normalizeKey((string) $question->answer, $choices),
+            empty($question->archived_at) ? 'active' : 'archived',
         ]));
     }
 
@@ -44,6 +45,106 @@ class TeacherController extends Controller
             ->value('subject')));
 
         return in_array($subject, ['english', 'math', 'science'], true) ? $subject : null;
+    }
+
+    private function normalizeQuestionPrompt(string $question): string
+    {
+        $normalized = mb_strtolower(trim($question));
+        $normalized = preg_replace('/[^\p{L}\p{N}]+/u', ' ', $normalized) ?? $normalized;
+
+        return trim(preg_replace('/\s+/u', ' ', $normalized) ?? $normalized);
+    }
+
+    private function questionDuplicateKind(string $left, string $right): ?string
+    {
+        if ($left === $right) {
+            return 'exact';
+        }
+
+        $leftLength = mb_strlen($left);
+        $rightLength = mb_strlen($right);
+        $maxLength = max($leftLength, $rightLength);
+        if ($maxLength > 600 || min($leftLength, $rightLength) < 32) {
+            return null;
+        }
+        if (($maxLength - min($leftLength, $rightLength)) / $maxLength > 0.08) {
+            return null;
+        }
+
+        similar_text($left, $right, $similarity);
+
+        return $similarity >= 90 ? 'near' : null;
+    }
+
+    private function findQuestionDuplicateWarnings(
+        array $classIds,
+        string $subject,
+        string $type,
+        int $quarter,
+        int $sequenceNumber,
+        array $questions,
+        bool $checkExisting
+    ): array {
+        $existingByClass = $checkExisting
+            ? DB::table('questions')
+                ->whereIn('class_id', $classIds)
+                ->whereRaw('LOWER(subject) = ?', [$subject])
+                ->where('type', $type)
+                ->where('quarter', $quarter)
+                ->where('sequence_number', $sequenceNumber)
+                ->whereNull('archived_at')
+                ->get(['id', 'class_id', 'question'])
+                ->groupBy('class_id')
+            : collect();
+        $classNames = DB::table('classes')
+            ->whereIn('id', $classIds)
+            ->pluck('name', 'id');
+        $warnings = [];
+        $duplicateCount = 0;
+
+        foreach ($classIds as $classId) {
+            $candidates = $existingByClass->get($classId, collect())
+                ->map(fn ($question) => [
+                    'question' => $question->question,
+                    'normalized' => $this->normalizeQuestionPrompt((string) $question->question),
+                    'question_id' => (int) $question->id,
+                    'row' => null,
+                ])
+                ->all();
+
+            foreach ($questions as $index => $question) {
+                $prompt = trim((string) $question['question']);
+                $normalized = $this->normalizeQuestionPrompt($prompt);
+                foreach ($candidates as $candidate) {
+                    $kind = $this->questionDuplicateKind($normalized, $candidate['normalized']);
+                    if ($kind === null) {
+                        continue;
+                    }
+
+                    $duplicateCount++;
+                    if (count($warnings) < 12) {
+                        $warnings[] = [
+                            'row' => $index + 1,
+                            'class' => $classNames->get($classId, 'Class ' . $classId),
+                            'kind' => $kind,
+                            'question_id' => $candidate['question_id'],
+                            'matched_row' => $candidate['row'],
+                            'question' => mb_substr($candidate['question'], 0, 180),
+                        ];
+                    }
+                    break;
+                }
+
+                $candidates[] = [
+                    'question' => $prompt,
+                    'normalized' => $normalized,
+                    'question_id' => null,
+                    'row' => $index + 1,
+                ];
+            }
+        }
+
+        return ['count' => $duplicateCount, 'warnings' => $warnings];
     }
 
     private function studentQuestionClassIds(?int $requestedClassId = null): array
@@ -208,6 +309,9 @@ class TeacherController extends Controller
                 'questions.choice_c',
                 'questions.choice_d',
                 'questions.answer',
+                'questions.topic',
+                'questions.learning_competency',
+                'questions.archived_at',
                 'questions.created_at',
                 'classes.name as class_name',
                 'classes.section',
@@ -231,7 +335,10 @@ class TeacherController extends Controller
 
         $submittedQuestions->each(function ($question) use ($sectionAnswerStats) {
             $question->section_answer_stats = in_array($question->type, ['quiz', 'exam'], true)
-                ? $sectionAnswerStats->get($this->assessmentQuestionSignature($question), collect())
+                ? $sectionAnswerStats
+                    ->get($this->assessmentQuestionSignature($question), collect())
+                    ->filter(fn ($sectionStats) => (int) $sectionStats->class_id === (int) $question->class_id)
+                    ->values()
                 : collect();
         });
 
@@ -242,6 +349,7 @@ class TeacherController extends Controller
                 in_array($question->type, ['assessment', 'quizbee'], true) ? 'quizbee' : $question->type,
                 $question->quarter,
                 $question->sequence_number,
+                $question->archived_at === null ? 'active' : 'archived',
             ]))
             ->map(fn ($questions) => (object) [
                 'first' => $questions->first(),
@@ -270,7 +378,10 @@ class TeacherController extends Controller
             return response()->json(['success' => false, 'message' => 'Class not found or unauthorized.'], 404);
         }
 
-        DB::table('questions')->where('class_id', $request->class_id)->delete();
+        DB::table('questions')
+            ->where('class_id', $request->class_id)
+            ->whereNull('archived_at')
+            ->update(['archived_at' => now(), 'updated_at' => now()]);
         DB::table('student_scores')->where('class_id', $request->class_id)->delete();
         DB::table('assessment_timer_settings')->where('class_id', $request->class_id)->delete();
         DB::table('classes')->where('id', $request->class_id)->delete();
@@ -279,6 +390,102 @@ class TeacherController extends Controller
     }
 
     public function deleteSubmittedQuestion(Request $request)
+    {
+        return $this->setSubmittedQuestionArchived($request, true);
+    }
+
+    public function restoreSubmittedQuestion(Request $request)
+    {
+        return $this->setSubmittedQuestionArchived($request, false);
+    }
+
+    public function updateQuestionTags(Request $request)
+    {
+        if (session('user_role') !== 'teacher' || !session('user_id')) {
+            return response()->json(['success' => false, 'message' => 'Session expired. Please refresh the page and log in.'], 403);
+        }
+
+        $validated = $request->validate([
+            'question_id' => 'required|integer',
+            'topic' => 'nullable|string|max:150',
+            'learning_competency' => 'nullable|string|max:500',
+        ]);
+        $assignedSubject = $this->assignedTeacherSubject();
+        if (!$assignedSubject) {
+            return response()->json(['success' => false, 'message' => 'No subject is assigned to this teacher account.'], 403);
+        }
+
+        $question = DB::table('questions')
+            ->join('classes', 'questions.class_id', '=', 'classes.id')
+            ->where('questions.id', $validated['question_id'])
+            ->where('classes.teacher_id', session('user_id'))
+            ->whereRaw('LOWER(questions.subject) = ?', [$assignedSubject])
+            ->exists();
+        if (!$question) {
+            return response()->json(['success' => false, 'message' => 'Question not found or not yours.'], 404);
+        }
+
+        $updates = [
+            'topic' => isset($validated['topic']) ? trim($validated['topic']) ?: null : null,
+            'updated_at' => now(),
+        ];
+        if (array_key_exists('learning_competency', $validated)) {
+            $updates['learning_competency'] = trim($validated['learning_competency'] ?? '') ?: null;
+        }
+
+        DB::table('questions')->where('id', $validated['question_id'])->update($updates);
+
+        return response()->json(['success' => true]);
+    }
+
+    public function updateSubmittedQuestion(Request $request)
+    {
+        if (session('user_role') !== 'teacher' || !session('user_id')) {
+            return response()->json(['success' => false, 'message' => 'Session expired. Please refresh the page and log in.'], 403);
+        }
+
+        $validated = $request->validate([
+            'question_id' => 'required|integer',
+            'question' => 'required|string|max:10000',
+            'choice_a' => 'required|string|max:255',
+            'choice_b' => 'required|string|max:255',
+            'choice_c' => 'required|string|max:255',
+            'choice_d' => 'required|string|max:255',
+            'answer' => 'required|in:A,B,C,D',
+        ]);
+        $assignedSubject = $this->assignedTeacherSubject();
+        if (!$assignedSubject) {
+            return response()->json(['success' => false, 'message' => 'No subject is assigned to this teacher account.'], 403);
+        }
+
+        $question = DB::table('questions')
+            ->join('classes', 'questions.class_id', '=', 'classes.id')
+            ->where('questions.id', $validated['question_id'])
+            ->where('classes.teacher_id', session('user_id'))
+            ->whereRaw('LOWER(questions.subject) = ?', [$assignedSubject])
+            ->select('questions.id')
+            ->first();
+
+        if (!$question) {
+            return response()->json(['success' => false, 'message' => 'Question not found or not yours.'], 404);
+        }
+
+        DB::table('questions')
+            ->where('id', $question->id)
+            ->update([
+                'question' => trim($validated['question']),
+                'choice_a' => trim($validated['choice_a']),
+                'choice_b' => trim($validated['choice_b']),
+                'choice_c' => trim($validated['choice_c']),
+                'choice_d' => trim($validated['choice_d']),
+                'answer' => $validated['answer'],
+                'updated_at' => now(),
+            ]);
+
+        return response()->json(['success' => true]);
+    }
+
+    private function setSubmittedQuestionArchived(Request $request, bool $archive)
     {
         if (session('user_role') !== 'teacher' || !session('user_id')) {
             return response()->json(['success' => false, 'message' => 'Session expired. Please refresh the page and log in.'], 403);
@@ -304,12 +511,30 @@ class TeacherController extends Controller
             return response()->json(['success' => false, 'message' => 'Question not found or not yours.'], 404);
         }
 
-        DB::table('questions')->where('id', $question->id)->delete();
+        $update = DB::table('questions')->where('id', $question->id);
+        $archive ? $update->whereNull('archived_at') : $update->whereNotNull('archived_at');
+        $updated = $update->update(['archived_at' => $archive ? now() : null, 'updated_at' => now()]);
+        if ($updated === 0) {
+            return response()->json([
+                'success' => false,
+                'message' => $archive ? 'Question is already archived.' : 'Question is not archived.',
+            ], 409);
+        }
 
-        return response()->json(['success' => true]);
+        return response()->json(['success' => true, 'archived' => $archive]);
     }
 
     public function deleteSubmittedQuestionSet(Request $request)
+    {
+        return $this->setSubmittedQuestionSetArchived($request, true);
+    }
+
+    public function restoreSubmittedQuestionSet(Request $request)
+    {
+        return $this->setSubmittedQuestionSetArchived($request, false);
+    }
+
+    private function setSubmittedQuestionSetArchived(Request $request, bool $archive)
     {
         if (session('user_role') !== 'teacher' || !session('user_id')) {
             return response()->json(['success' => false, 'message' => 'Session expired. Please refresh the page and log in.'], 403);
@@ -347,22 +572,13 @@ class TeacherController extends Controller
             $query->where('type', $validated['type']);
         }
 
-        $deleted = $query->delete();
-        if ($deleted === 0) {
+        $archive ? $query->whereNull('archived_at') : $query->whereNotNull('archived_at');
+        $updated = $query->update(['archived_at' => $archive ? now() : null, 'updated_at' => now()]);
+        if ($updated === 0) {
             return response()->json(['success' => false, 'message' => 'Question set was not found.'], 404);
         }
 
-        if (in_array($validated['type'], ['quiz', 'exam'], true)) {
-            DB::table('assessment_timer_settings')
-                ->where('class_id', $validated['class_id'])
-                ->whereRaw('LOWER(subject) = ?', [$assignedSubject])
-                ->where('type', $validated['type'])
-                ->where('quarter', $validated['quarter'])
-                ->where('sequence_number', $validated['sequence_number'])
-                ->delete();
-        }
-
-        return response()->json(['success' => true, 'deleted' => $deleted]);
+        return response()->json(['success' => true, 'archived' => $archive, 'updated' => $updated]);
     }
 
     private function persistAssessmentTimerSettings(
@@ -528,6 +744,7 @@ class TeacherController extends Controller
             'quarter'              => 'required|integer|between:1,4',
             'sequence_number'      => 'required|integer|min:1',
             'append'               => 'sometimes|boolean',
+            'confirm_duplicates'   => 'sometimes|boolean',
             'questions'            => 'required|array|min:1',
             'questions.*.question' => 'required|string',
             'questions.*.choice_a' => 'required|string',
@@ -535,6 +752,8 @@ class TeacherController extends Controller
             'questions.*.choice_c' => 'required|string',
             'questions.*.choice_d' => 'required|string',
             'questions.*.answer'   => 'required|in:A,B,C,D',
+            'questions.*.topic' => 'nullable|string|max:150',
+            'questions.*.learning_competency' => 'nullable|string|max:500',
         ]);
         $assignedSubject = $this->assignedTeacherSubject();
         if (!$assignedSubject || strtolower(trim($request->input('subject'))) !== $assignedSubject) {
@@ -558,35 +777,58 @@ class TeacherController extends Controller
         $subject = $assignedSubject;
         $type = $request->input('type') === 'assessment' ? 'quizbee' : $request->input('type');
         $append = $request->boolean('append');
+        $duplicateWarnings = $this->findQuestionDuplicateWarnings(
+            $classIds,
+            $subject,
+            $type,
+            (int) $validated['quarter'],
+            (int) $validated['sequence_number'],
+            $validated['questions'],
+            $append
+        );
+        if ($duplicateWarnings['count'] > 0 && !$request->boolean('confirm_duplicates')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Similar questions already exist in this question set.',
+                'duplicate_count' => $duplicateWarnings['count'],
+                'duplicate_warnings' => $duplicateWarnings['warnings'],
+            ], 409);
+        }
 
-        DB::transaction(function () use ($request, $classIds, $subject, $type, $append) {
+        $now = now();
+        DB::transaction(function () use ($validated, $classIds, $subject, $type, $append, $now) {
             foreach ($classIds as $classId) {
                 if (!$append) {
                     DB::table('questions')
                         ->where('class_id', $classId)
                         ->whereRaw('LOWER(subject) = ?', [$subject])
                         ->where('type', $type)
-                        ->where('quarter', $request->quarter)
-                        ->where('sequence_number', $request->sequence_number)
-                        ->delete();
+                        ->where('quarter', $validated['quarter'])
+                        ->where('sequence_number', $validated['sequence_number'])
+                        ->whereNull('archived_at')
+                        ->update(['archived_at' => $now, 'updated_at' => $now]);
                 }
 
                 $rows = [];
-                foreach ($request->questions as $question) {
+                foreach ($validated['questions'] as $question) {
                     $rows[] = [
                         'class_id'        => $classId,
                         'subject'         => $subject,
                         'type'            => $type,
-                        'quarter'         => $request->quarter,
-                        'sequence_number' => $request->sequence_number,
+                        'quarter'         => $validated['quarter'],
+                        'sequence_number' => $validated['sequence_number'],
                         'question'        => $question['question'],
                         'choice_a'        => $question['choice_a'],
                         'choice_b'        => $question['choice_b'],
                         'choice_c'        => $question['choice_c'],
                         'choice_d'        => $question['choice_d'],
                         'answer'          => strtoupper($question['answer']),
-                        'created_at'      => now(),
-                        'updated_at'      => now(),
+                        'topic'           => isset($question['topic']) ? trim($question['topic']) ?: null : null,
+                        'learning_competency' => isset($question['learning_competency'])
+                            ? trim($question['learning_competency']) ?: null
+                            : null,
+                        'created_at'      => $now,
+                        'updated_at'      => $now,
                     ];
                 }
 
@@ -620,6 +862,7 @@ class TeacherController extends Controller
             'type' => 'required|in:quiz,exam,assessment,quizbee',
             'quarter' => 'required|integer|between:1,4',
             'sequence_number' => 'required|integer|min:1',
+            'confirm_duplicates' => 'sometimes|boolean',
             'questions_file' => 'required|file|extensions:csv|max:5120',
         ]);
         $assignedSubject = $this->assignedTeacherSubject();
@@ -649,6 +892,7 @@ class TeacherController extends Controller
         }
 
         $requiredHeaders = ['question', 'choice_a', 'choice_b', 'choice_c', 'choice_d', 'answer'];
+        $optionalHeaders = ['topic', 'learning_competency'];
         $headerIndexes = [];
         $questions = [];
         $rowNumber = 0;
@@ -677,6 +921,12 @@ class TeacherController extends Controller
                         }
                         $headerIndexes[$requiredHeader] = $index;
                     }
+                    foreach ($optionalHeaders as $optionalHeader) {
+                        $index = array_search($optionalHeader, $normalizedHeaders, true);
+                        if ($index !== false) {
+                            $headerIndexes[$optionalHeader] = $index;
+                        }
+                    }
                 }
             }
 
@@ -698,6 +948,11 @@ class TeacherController extends Controller
                 $question = [];
                 foreach ($requiredHeaders as $requiredHeader) {
                     $question[$requiredHeader] = trim((string) $record[$headerIndexes[$requiredHeader]]);
+                }
+                foreach ($optionalHeaders as $optionalHeader) {
+                    $question[$optionalHeader] = isset($headerIndexes[$optionalHeader])
+                        ? trim((string) $record[$headerIndexes[$optionalHeader]])
+                        : null;
                 }
 
                 foreach (['question', 'choice_a', 'choice_b', 'choice_c', 'choice_d'] as $requiredField) {
@@ -723,6 +978,14 @@ class TeacherController extends Controller
                 if ($parseError !== null) {
                     break;
                 }
+                if (mb_strlen((string) $question['topic']) > 150) {
+                    $parseError = 'CSV row ' . $rowNumber . ' topic exceeds 150 characters.';
+                    break;
+                }
+                if (mb_strlen((string) $question['learning_competency']) > 500) {
+                    $parseError = 'CSV row ' . $rowNumber . ' learning_competency exceeds 500 characters.';
+                    break;
+                }
 
                 $question['answer'] = strtoupper($question['answer']);
                 if (!in_array($question['answer'], ['A', 'B', 'C', 'D'], true)) {
@@ -743,6 +1006,24 @@ class TeacherController extends Controller
             return response()->json(['success' => false, 'message' => 'The CSV contains no question rows.'], 422);
         }
 
+        $duplicateWarnings = $this->findQuestionDuplicateWarnings(
+            $classIds,
+            $validated['subject'],
+            $validated['type'],
+            (int) $validated['quarter'],
+            (int) $validated['sequence_number'],
+            $questions,
+            true
+        );
+        if ($duplicateWarnings['count'] > 0 && !$request->boolean('confirm_duplicates')) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Similar questions already exist in this question set.',
+                'duplicate_count' => $duplicateWarnings['count'],
+                'duplicate_warnings' => $duplicateWarnings['warnings'],
+            ], 409);
+        }
+
         $now = now();
         DB::transaction(function () use ($classIds, $validated, $questions, $now) {
             foreach ($classIds as $classId) {
@@ -758,6 +1039,8 @@ class TeacherController extends Controller
                     'choice_c' => $question['choice_c'],
                     'choice_d' => $question['choice_d'],
                     'answer' => $question['answer'],
+                    'topic' => $question['topic'] ?: null,
+                    'learning_competency' => $question['learning_competency'] ?: null,
                     'created_at' => $now,
                     'updated_at' => $now,
                 ], $questions);
@@ -801,6 +1084,7 @@ class TeacherController extends Controller
         $type = $validated['type'] === 'assessment' ? 'quizbee' : $validated['type'];
         $isStudent = session('user_role') === 'student' && session('user_id');
         $query = DB::table('questions')
+            ->whereNull('archived_at')
             ->whereRaw('LOWER(subject) = ?', [$validated['subject']])
             ->where('type', $type)
             ->where('quarter', $validated['quarter'])
@@ -885,7 +1169,7 @@ class TeacherController extends Controller
             $request->input('sequence_number', $request->input('assessment_number'))
         );
         $buildQuery = function () use ($request, $classIds, $isStudent, $subject, $isMixed, $type, $sequenceNumber) {
-            $q = DB::table('questions');
+            $q = DB::table('questions')->whereNull('archived_at');
             if ($isStudent || $classIds !== []) {
                 $q->where(function ($classQuery) use ($classIds, $isStudent, $type) {
                     if ($classIds !== []) {

@@ -28,6 +28,9 @@ class GeneralKnowledgeQuarterTest extends TestCase
             $table->string('choice_d');
             $table->string('answer');
             $table->text('explanation')->nullable();
+            $table->string('topic', 150)->nullable();
+            $table->string('learning_competency', 500)->nullable();
+            $table->timestamp('archived_at')->nullable();
         });
         Schema::create('users', function (Blueprint $table) {
             $table->id();
@@ -43,10 +46,22 @@ class GeneralKnowledgeQuarterTest extends TestCase
             $table->unsignedBigInteger('class_id');
             $table->unsignedBigInteger('student_id');
         });
+        Schema::create('assessment_question_answers', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('student_id');
+            $table->unsignedBigInteger('class_id');
+            $table->unsignedBigInteger('question_id');
+            $table->string('type', 10);
+            $table->unsignedTinyInteger('quarter');
+            $table->unsignedInteger('sequence_number');
+            $table->string('selected_key', 1)->nullable();
+            $table->boolean('is_correct')->nullable();
+        });
     }
 
     protected function tearDown(): void
     {
+        Schema::dropIfExists('assessment_question_answers');
         Schema::dropIfExists('class_students');
         Schema::dropIfExists('classes');
         Schema::dropIfExists('users');
@@ -77,6 +92,47 @@ class GeneralKnowledgeQuarterTest extends TestCase
         $allowedIds = array_merge([$firstQuestionId, $otherSectionId, $thirdQuarterId], $moreQuestionIds);
         $this->assertCount(20, $returnedIds);
         $this->assertEmpty(array_diff($returnedIds, $allowedIds));
+    }
+
+    public function test_difficulty_uses_first_take_correct_rate_and_keeps_unrated_questions_available(): void
+    {
+        $classId = DB::table('classes')->insertGetId(['section' => 'Grade 7']);
+        $studentIds = [];
+        for ($i = 0; $i < 10; $i++) {
+            $studentId = DB::table('users')->insertGetId(['role' => 'student', 'section' => 'Grade 7']);
+            $studentIds[] = $studentId;
+            DB::table('class_students')->insert(['class_id' => $classId, 'student_id' => $studentId]);
+        }
+
+        $easyId = $this->createQuestion('math', 1, null, 'quiz', $classId);
+        $mediumId = $this->createQuestion('math', 1, null, 'quiz', $classId);
+        $hardId = $this->createQuestion('math', 1, null, 'quiz', $classId);
+        $unratedId = $this->createQuestion('math', 1, null, 'quiz', $classId);
+
+        $this->recordFirstTakeAnswers($easyId, $classId, $studentIds, 7);
+        $this->recordFirstTakeAnswers($mediumId, $classId, $studentIds, 4);
+        $this->recordFirstTakeAnswers($hardId, $classId, $studentIds, 3);
+
+        $this->getJson('/api/general-knowledge/questions?subject=math&difficulty=easy')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $easyId])
+            ->assertJsonFragment(['id' => $unratedId])
+            ->assertJsonMissing(['id' => $mediumId])
+            ->assertJsonMissing(['id' => $hardId]);
+
+        $this->getJson('/api/general-knowledge/questions?subject=math&difficulty=medium')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $mediumId])
+            ->assertJsonFragment(['id' => $unratedId])
+            ->assertJsonMissing(['id' => $easyId])
+            ->assertJsonMissing(['id' => $hardId]);
+
+        $this->getJson('/api/general-knowledge/questions?subject=math&difficulty=hard')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $hardId])
+            ->assertJsonFragment(['id' => $unratedId])
+            ->assertJsonMissing(['id' => $easyId])
+            ->assertJsonMissing(['id' => $mediumId]);
     }
 
     public function test_student_gets_quiz_and_exam_questions_from_all_sections_and_quarters(): void
@@ -201,8 +257,11 @@ class GeneralKnowledgeQuarterTest extends TestCase
             ->assertSee('not saved to My Grades')
             ->assertDontSee('stage-quarters')
             ->assertDontSee('CHOOSE A QUARTER')
+            ->assertSee('CHOOSE YOUR DIFFICULTY')
+            ->assertSee('startArena(\'easy\')', false)
+            ->assertSee('startArena(\'medium\')', false)
+            ->assertSee('startArena(\'hard\')', false)
             ->assertSee('selectSubject')
-            ->assertSee('startArena()')
             ->assertSee('across all sections and quarters');
     }
 
@@ -350,5 +409,34 @@ class GeneralKnowledgeQuarterTest extends TestCase
             'answer' => 'A',
             'explanation' => null,
         ]);
+    }
+
+    private function recordFirstTakeAnswers(int $questionId, int $classId, array $studentIds, int $correctCount): void
+    {
+        foreach (array_slice($studentIds, 0, $correctCount) as $studentId) {
+            DB::table('assessment_question_answers')->insert([
+                'student_id' => $studentId,
+                'class_id' => $classId,
+                'question_id' => $questionId,
+                'type' => 'quiz',
+                'quarter' => 1,
+                'sequence_number' => 1,
+                'selected_key' => 'A',
+                'is_correct' => true,
+            ]);
+        }
+
+        foreach (array_slice($studentIds, $correctCount, 1) as $studentId) {
+            DB::table('assessment_question_answers')->insert([
+                'student_id' => $studentId,
+                'class_id' => $classId,
+                'question_id' => $questionId,
+                'type' => 'quiz',
+                'quarter' => 1,
+                'sequence_number' => 1,
+                'selected_key' => 'B',
+                'is_correct' => false,
+            ]);
+        }
     }
 }

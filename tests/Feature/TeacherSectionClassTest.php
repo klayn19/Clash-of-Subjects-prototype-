@@ -73,6 +73,9 @@ class TeacherSectionClassTest extends TestCase
             $table->string('choice_c');
             $table->string('choice_d');
             $table->string('answer');
+            $table->string('topic', 150)->nullable();
+            $table->string('learning_competency', 500)->nullable();
+            $table->timestamp('archived_at')->nullable();
             $table->timestamps();
         });
 
@@ -450,6 +453,9 @@ class TeacherSectionClassTest extends TestCase
             ->assertSee('My submitted quizbee question')
             ->assertSee('My submitted assessment question')
             ->assertSee('Correct answer')
+            ->assertSee('EDIT QUESTION')
+            ->assertDontSee('LEARNING COMPETENCY')
+            ->assertDontSee('Curriculum competency')
             ->assertDontSee('My other-subject question')
             ->assertDontSee('Other teacher private question');
     }
@@ -661,13 +667,21 @@ class TeacherSectionClassTest extends TestCase
         ])->get('/teacher/dashboard');
 
         $response->assertOk();
-        $this->assertMatchesRegularExpression(
-            '/data-section-answer-overview="Grade 7 - Rizal"\s+data-correct-students="1"\s+data-incorrect-students="1"\s+data-answered-students="2"\s+data-unanswered-students="0"/',
-            $response->getContent()
+        preg_match_all(
+            '/data-section-answer-overview="([^"]+)"\s+data-correct-students="(\d+)"\s+data-incorrect-students="(\d+)"\s+data-answered-students="(\d+)"\s+data-unanswered-students="(\d+)"/',
+            $response->getContent(),
+            $sectionStats,
+            PREG_SET_ORDER
         );
-        $this->assertMatchesRegularExpression(
-            '/data-section-answer-overview="Grade 8 - Bonifacio"\s+data-correct-students="2"\s+data-incorrect-students="0"\s+data-answered-students="2"\s+data-unanswered-students="1"/',
-            $response->getContent()
+        $this->assertEqualsCanonicalizing(
+            [
+                [$firstSection, '1', '1', '2', '0'],
+                [$secondSection, '2', '0', '2', '1'],
+            ],
+            array_map(
+                static fn ($match) => array_slice($match, 1),
+                $sectionStats
+            )
         );
     }
 
@@ -859,7 +873,7 @@ class TeacherSectionClassTest extends TestCase
         ]);
     }
 
-    public function test_teacher_can_delete_a_question_from_their_submitted_questions(): void
+    public function test_teacher_can_archive_a_question_from_their_submitted_questions(): void
     {
         $teacherId = $this->createUser('teacher', null, 'question.deleter@example.test');
         DB::table('users')->where('id', $teacherId)->update(['subject' => 'math']);
@@ -883,11 +897,13 @@ class TeacherSectionClassTest extends TestCase
         $this->withSession([
             'user_id' => $teacherId,
             'user_role' => 'teacher',
-        ])->postJson('/backend/delete_question.php', ['question_id' => $questionId])
+        ])->postJson('/backend/archive_question.php', ['question_id' => $questionId])
             ->assertOk()
-            ->assertJsonPath('success', true);
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('archived', true);
 
-        $this->assertDatabaseMissing('questions', ['id' => $questionId]);
+        $this->assertDatabaseHas('questions', ['id' => $questionId]);
+        $this->assertTrue(DB::table('questions')->where('id', $questionId)->whereNotNull('archived_at')->exists());
     }
 
     public function test_teacher_cannot_delete_another_teachers_question(): void
@@ -923,7 +939,7 @@ class TeacherSectionClassTest extends TestCase
         $this->assertDatabaseHas('questions', ['id' => $questionId]);
     }
 
-    public function test_teacher_can_delete_an_entire_submitted_question_set(): void
+    public function test_teacher_can_archive_an_entire_submitted_question_set(): void
     {
         $teacherId = $this->createUser('teacher', null, 'question.set.deleter@example.test');
         DB::table('users')->where('id', $teacherId)->update(['subject' => 'math']);
@@ -964,7 +980,7 @@ class TeacherSectionClassTest extends TestCase
         $this->withSession([
             'user_id' => $teacherId,
             'user_role' => 'teacher',
-        ])->postJson('/backend/delete_question_set.php', [
+        ])->postJson('/backend/archive_question_set.php', [
             'class_id' => $classId,
             'subject' => 'math',
             'type' => 'quizbee',
@@ -972,9 +988,13 @@ class TeacherSectionClassTest extends TestCase
             'sequence_number' => 3,
         ])->assertOk()
             ->assertJsonPath('success', true)
-            ->assertJsonPath('deleted', 2);
+            ->assertJsonPath('archived', true)
+            ->assertJsonPath('updated', 2);
 
-        $this->assertDatabaseMissing('questions', ['sequence_number' => 3]);
+        $this->assertSame(
+            2,
+            DB::table('questions')->where('sequence_number', 3)->whereNotNull('archived_at')->count()
+        );
         $this->assertDatabaseHas('questions', ['sequence_number' => 4]);
     }
 

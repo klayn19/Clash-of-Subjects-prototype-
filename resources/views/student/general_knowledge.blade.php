@@ -39,7 +39,9 @@
     html, body {
       height: 100%;
       font-family: 'Outfit', sans-serif;
-      background: #050308;
+      background:
+        radial-gradient(ellipse at 50% 35%, rgba(35, 18, 54, 0.9), transparent 65%),
+        linear-gradient(180deg, #080414 0%, #160816 58%, #1b0c05 82%, #050308 100%);
       color: rgba(180,200,255,0.85);
       overflow-x: hidden;
     }
@@ -50,7 +52,10 @@
     }
 
     /* ===== SCANLINES & VIGNETTE ===== */
-    #bgCanvas { position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%; }
+    #bgCanvas {
+      position: fixed; inset: 0; z-index: 0; width: 100%; height: 100%;
+      pointer-events: none; image-rendering: pixelated;
+    }
     .scanlines {
       position: fixed; inset: 0; z-index: 2; pointer-events: none;
       background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.15) 2px, rgba(0,0,0,0.15) 4px);
@@ -196,6 +201,34 @@
       cursor: pointer;
       box-shadow: 0 6px 0 rgba(0,0,0,0.5);
       transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+    }
+
+    .difficulty-card {
+      width: 100%;
+      color: inherit;
+      font: inherit;
+    }
+
+    .difficulty-card .icon {
+      margin-bottom: 16px;
+    }
+
+    .difficulty-card p {
+      min-height: 42px;
+    }
+
+    .stage-back-btn {
+      display: block;
+      margin: 0 auto 8px;
+      padding: 8px 14px;
+      color: var(--text-dim);
+      background: transparent;
+      border: 1px solid var(--blue-mid);
+      font: inherit;
+    }
+    .stage-back-btn:hover {
+      color: var(--gold);
+      border-color: var(--gold);
     }
 
     .subject-card:hover {
@@ -605,7 +638,35 @@
         </div>
       </div>
 
-      <!-- STAGE 2: LOADING -->
+      <!-- STAGE 2: DIFFICULTY SELECTION -->
+      <div id="stage-difficulty" class="panel" style="display: none;">
+        <div class="corner-tl"></div><div class="corner-tr"></div>
+        <div class="corner-bl"></div><div class="corner-br"></div>
+        <div class="panel-title">CHOOSE YOUR DIFFICULTY</div>
+        <p style="text-align:center; color: var(--text-dim); margin-bottom: 20px;">
+          Difficulty uses first-take class results, counting unanswered students as not correct: Easy is 70% or more correct, Medium is 40–69%, and Hard is below 40%. Questions without recorded stats appear at every level until results are recorded.
+        </p>
+        <div class="subject-grid">
+          <button type="button" class="subject-card difficulty-card" onclick="startArena('easy')">
+            <div class="icon"><i class="fas fa-seedling"></i></div>
+            <h3>EASY</h3>
+            <p>At least 70% of students answered correctly.</p>
+          </button>
+          <button type="button" class="subject-card difficulty-card" onclick="startArena('medium')">
+            <div class="icon"><i class="fas fa-shield-alt"></i></div>
+            <h3>MEDIUM</h3>
+            <p>40–69% of students answered correctly.</p>
+          </button>
+          <button type="button" class="subject-card difficulty-card" onclick="startArena('hard')">
+            <div class="icon"><i class="fas fa-fire"></i></div>
+            <h3>HARD</h3>
+            <p>Fewer than 40% of students answered correctly.</p>
+          </button>
+        </div>
+        <button type="button" class="stage-back-btn" onclick="showStage('selection')">← CHOOSE A DIFFERENT SUBJECT</button>
+      </div>
+
+      <!-- STAGE 3: LOADING -->
       <div id="stage-loading" class="panel" style="display: none;">
         <div class="corner-tl"></div><div class="corner-tr"></div>
         <div class="corner-bl"></div><div class="corner-br"></div>
@@ -615,7 +676,7 @@
         </div>
       </div>
 
-      <!-- STAGE 3: GAMEPLAY -->
+      <!-- STAGE 4: GAMEPLAY -->
       <div id="stage-gameplay" class="panel" style="display: none;">
         <div class="corner-tl"></div><div class="corner-tr"></div>
         <div class="corner-bl"></div><div class="corner-br"></div>
@@ -670,7 +731,7 @@
         </div>
       </div>
 
-      <!-- STAGE 4: RESULTS SUMMARY -->
+      <!-- STAGE 5: RESULTS SUMMARY -->
       <div id="stage-results" class="panel" style="display: none;">
         <div class="corner-tl"></div><div class="corner-tr"></div>
         <div class="corner-bl"></div><div class="corner-br"></div>
@@ -782,6 +843,7 @@
        GAMEPLAY LOGIC CONTROLLER
        ============================================================ */
     let currentSubject = '';
+    let currentDifficulty = 'easy';
     let questionsList = [];
     let currentIndex = 0;
     let correctAnswersCount = 0;
@@ -791,14 +853,16 @@
     // Start a quiz arena session
     function selectSubject(subject) {
       currentSubject = subject;
-      startArena();
+      showStage('difficulty');
     }
 
-    function startArena() {
+    function startArena(difficulty) {
+      currentDifficulty = difficulty;
       showStage('loading');
 
       const params = new URLSearchParams({
         subject: currentSubject,
+        difficulty: currentDifficulty,
       });
 
       fetch(`/api/general-knowledge/questions?${params}`)
@@ -815,7 +879,7 @@
             mistakesAnswersCount = 0;
             
             // Render HUD subject name
-            document.getElementById('hud-subject').innerHTML = `ARENA: <strong>${currentSubject.toUpperCase()}</strong>`;
+            document.getElementById('hud-subject').innerHTML = `ARENA: <strong>${currentSubject.toUpperCase()} · ${currentDifficulty.toUpperCase()}</strong>`;
             document.getElementById('hud-total').innerText = questionsList.length;
             
             loadQuestion();
@@ -949,12 +1013,12 @@
 
     // Restart arena session
     function replayArena() {
-      startArena();
+      startArena(currentDifficulty);
     }
 
     // Toggle viewport visibility between panels
     function showStage(stageName) {
-      const stages = ['selection', 'loading', 'gameplay', 'results'];
+      const stages = ['selection', 'difficulty', 'loading', 'gameplay', 'results'];
       stages.forEach(st => {
         const el = document.getElementById(`stage-${st}`);
         if (st === stageName) {

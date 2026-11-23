@@ -77,6 +77,9 @@ class StudentScoreDashboardTest extends TestCase
             $table->string('choice_d');
             $table->string('answer');
             $table->text('explanation')->nullable();
+            $table->string('topic', 150)->nullable();
+            $table->string('learning_competency', 500)->nullable();
+            $table->timestamp('archived_at')->nullable();
             $table->timestamps();
         });
 

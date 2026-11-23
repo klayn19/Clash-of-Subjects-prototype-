@@ -27,21 +27,85 @@ class GeneralKnowledgeController extends Controller
     {
         $request->validate([
             'subject' => 'required|string|in:math,science,english',
+            'difficulty' => 'nullable|string|in:easy,medium,hard',
         ]);
 
         $subject = strtolower(trim($request->subject));
 
-        $questions = DB::table('questions')
+        $query = DB::table('questions')
             ->whereRaw('LOWER(subject) = ?', [$subject])
             ->whereRaw('LOWER(type) IN (?, ?)', ['quiz', 'exam'])
-            ->inRandomOrder()
-            ->limit(20)
-            ->get();
+            ->whereNull('archived_at');
+        $difficulty = $request->input('difficulty');
+
+        if ($difficulty === null) {
+            $questions = $query->inRandomOrder()->limit(20)->get();
+        } else {
+            $candidates = $query->get();
+            $questionIds = $candidates->pluck('id');
+            $classIds = $candidates->pluck('class_id')->filter()->unique()->values();
+
+            $answerStats = DB::table('assessment_question_answers as answer_rows')
+                ->whereIn('answer_rows.question_id', $questionIds)
+                ->whereRaw('LOWER(answer_rows.type) IN (?, ?)', ['quiz', 'exam'])
+                ->whereExists(function ($query) {
+                    $query->selectRaw('1')
+                        ->from('class_students')
+                        ->whereColumn('class_students.class_id', 'answer_rows.class_id')
+                        ->whereColumn('class_students.student_id', 'answer_rows.student_id');
+                })
+                ->groupBy('answer_rows.question_id', 'answer_rows.class_id')
+                ->selectRaw(
+                    'answer_rows.question_id, answer_rows.class_id, '
+                    . 'COUNT(DISTINCT answer_rows.student_id) as recorded_count, '
+                    . 'COUNT(DISTINCT CASE WHEN answer_rows.is_correct = 1 THEN answer_rows.student_id END) as correct_count'
+                )
+                ->get()
+                ->groupBy('question_id');
+
+            $classSizes = $classIds->isEmpty()
+                ? collect()
+                : DB::table('class_students')
+                    ->whereIn('class_id', $classIds)
+                    ->groupBy('class_id')
+                    ->selectRaw('class_id, COUNT(DISTINCT student_id) as student_count')
+                    ->get()
+                    ->keyBy('class_id');
+
+            $questions = $candidates->filter(function ($question) use ($answerStats, $classSizes, $difficulty) {
+                $stats = $answerStats->get($question->id, collect());
+                if ($question->class_id !== null) {
+                    $stats = $stats->where('class_id', $question->class_id);
+                }
+
+                $recordedCount = (int) $stats->sum('recorded_count');
+                if ($recordedCount === 0) {
+                    return true;
+                }
+
+                $correctCount = (int) $stats->sum('correct_count');
+                $totalStudents = $question->class_id !== null
+                    ? (int) ($classSizes->get($question->class_id)->student_count ?? $recordedCount)
+                    : $recordedCount;
+                if ($totalStudents === 0) {
+                    return true;
+                }
+
+                $correctRate = ($correctCount / $totalStudents) * 100;
+                $questionDifficulty = $correctRate >= 70
+                    ? 'easy'
+                    : ($correctRate >= 40 ? 'medium' : 'hard');
+
+                return $questionDifficulty === $difficulty;
+            })->shuffle()->take(20)->values();
+        }
 
         if ($questions->isEmpty()) {
             return response()->json([
                 'success' => false,
-                'message' => 'No quiz or exam questions found for this subject.',
+                'message' => $difficulty === null
+                    ? 'No quiz or exam questions found for this subject.'
+                    : 'No quiz or exam questions found for this subject and difficulty.',
             ], 404);
         }
 
@@ -85,6 +149,7 @@ class GeneralKnowledgeController extends Controller
 
         $baseQuery = DB::table('questions')
             ->whereIn(DB::raw('LOWER(subject)'), ['english', 'math', 'science'])
+            ->whereNull('archived_at')
             ->whereIn('type', ['quiz', 'exam']);
 
         if (session('user_role') === 'student' && session('user_id')) {

@@ -191,6 +191,7 @@ class StudentController extends Controller
         $studentId = (int) session('user_id');
         $question = DB::table('questions')
             ->where('id', (int) $validated['question_id'])
+            ->whereNull('archived_at')
             ->whereIn('type', ['quiz', 'exam'])
             ->first();
         if (!$question) {

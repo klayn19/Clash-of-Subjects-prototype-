@@ -54,6 +54,9 @@ class TeacherQuestionCsvUploadTest extends TestCase
             $table->string('choice_c');
             $table->string('choice_d');
             $table->string('answer');
+            $table->string('topic', 150)->nullable();
+            $table->string('learning_competency', 500)->nullable();
+            $table->timestamp('archived_at')->nullable();
             $table->timestamps();
         });
 
@@ -94,6 +97,7 @@ class TeacherQuestionCsvUploadTest extends TestCase
                     'type' => $type,
                     'quarter' => 2,
                     'sequence_number' => 1,
+                    'confirm_duplicates' => $type === 'quizbee',
                     'questions_file' => UploadedFile::fake()->createWithContent(
                         'questions.csv',
                         "question,choice_a,choice_b,choice_c,choice_d,answer\n\"What is 2 + 2?\",3,4,5,6,B\n\"Which value has a comma, too?\",one,two,three,four,D\n"
@@ -159,6 +163,209 @@ class TeacherQuestionCsvUploadTest extends TestCase
 
         $this->assertDatabaseHas('questions', ['class_id' => $firstClassId, 'question' => 'Shared CSV question?']);
         $this->assertDatabaseHas('questions', ['class_id' => $secondClassId, 'question' => 'Shared CSV question?']);
+    }
+
+    public function test_csv_import_warns_about_exact_and_near_duplicates_and_saves_curriculum_tags_after_confirmation(): void
+    {
+        [$teacherId, $classId] = $this->createTeacherClass();
+        DB::table('questions')->insert($this->questionRow(
+            $classId,
+            'Which planet has the largest diameter in the Solar System?'
+        ));
+        $csv = implode("\n", [
+            'question,choice_a,choice_b,choice_c,choice_d,answer,topic,learning_competency',
+            '"WHICH planet has the largest diameter in the Solar System.","A","B","C","D","A","Space","Identify the largest planet."',
+            '"Which planet has the largest diameter in our Solar System?","A","B","C","D","A","Space","Compare planet sizes."',
+        ]);
+        $payload = [
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'quiz',
+            'quarter' => 2,
+            'sequence_number' => 1,
+            'questions_file' => UploadedFile::fake()->createWithContent('questions.csv', $csv),
+        ];
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->post('/backend/bulk_upload_questions.php', $payload, ['Accept' => 'application/json'])
+            ->assertStatus(409)
+            ->assertJsonPath('duplicate_count', 2)
+            ->assertJsonFragment(['kind' => 'exact'])
+            ->assertJsonFragment(['kind' => 'near']);
+
+        $this->assertDatabaseCount('questions', 1);
+
+        $payload['confirm_duplicates'] = true;
+        $payload['questions_file'] = UploadedFile::fake()->createWithContent('questions.csv', $csv);
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->post('/backend/bulk_upload_questions.php', $payload, ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('inserted', 2);
+
+        $this->assertDatabaseHas('questions', [
+            'question' => 'WHICH planet has the largest diameter in the Solar System.',
+            'topic' => 'Space',
+            'learning_competency' => 'Identify the largest planet.',
+        ]);
+    }
+
+    public function test_archived_questions_are_not_served_and_can_be_restored(): void
+    {
+        [$teacherId, $classId] = $this->createTeacherClass();
+        $questionId = DB::table('questions')->insertGetId(
+            $this->questionRow($classId, 'Archived question?')
+        );
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/archive_question.php', ['question_id' => $questionId])
+            ->assertOk()
+            ->assertJsonPath('archived', true);
+        $this->assertNotNull(DB::table('questions')->where('id', $questionId)->value('archived_at'));
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->getJson('/api/get_question?class_id=' . $classId . '&subject=math&type=quiz&quarter=2&sequence_number=1')
+            ->assertJsonPath('completed', true);
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/restore_question.php', ['question_id' => $questionId])
+            ->assertOk()
+            ->assertJsonPath('archived', false);
+        $this->assertNull(DB::table('questions')->where('id', $questionId)->value('archived_at'));
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/update_question_tags.php', [
+                'question_id' => $questionId,
+                'topic' => 'Algebra',
+                'learning_competency' => 'Solve a one-step equation.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+        $this->assertDatabaseHas('questions', [
+            'id' => $questionId,
+            'topic' => 'Algebra',
+            'learning_competency' => 'Solve a one-step equation.',
+        ]);
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->getJson('/api/get_question?class_id=' . $classId . '&subject=math&type=quiz&quarter=2&sequence_number=1')
+            ->assertJsonPath('question', 'Archived question?');
+    }
+
+    public function test_teacher_can_edit_a_submitted_question(): void
+    {
+        [$teacherId, $classId] = $this->createTeacherClass();
+        $question = $this->questionRow($classId, 'Original question?');
+        $question['learning_competency'] = 'Legacy competency value';
+        $questionId = DB::table('questions')->insertGetId($question);
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/update_submitted_question.php', [
+                'question_id' => $questionId,
+                'question' => 'Updated question?',
+                'choice_a' => 'First choice',
+                'choice_b' => 'Second choice',
+                'choice_c' => 'Third choice',
+                'choice_d' => 'Fourth choice',
+                'answer' => 'C',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/update_question_tags.php', [
+                'question_id' => $questionId,
+                'topic' => 'Fractions',
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('questions', [
+            'id' => $questionId,
+            'class_id' => $classId,
+            'question' => 'Updated question?',
+            'choice_a' => 'First choice',
+            'choice_c' => 'Third choice',
+            'answer' => 'C',
+            'topic' => 'Fractions',
+            'learning_competency' => 'Legacy competency value',
+        ]);
+    }
+
+    public function test_teacher_cannot_edit_another_teachers_question(): void
+    {
+        [$teacherId] = $this->createTeacherClass();
+        $otherTeacherId = DB::table('users')->insertGetId([
+            'first_name' => 'Other',
+            'last_name' => 'Teacher',
+            'email' => 'other.teacher@example.test',
+            'password' => 'unused',
+            'role' => 'teacher',
+            'subject' => 'math',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $otherClassId = DB::table('classes')->insertGetId([
+            'name' => 'Grade 8',
+            'section' => 'Grade 8',
+            'teacher_id' => $otherTeacherId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        $questionId = DB::table('questions')->insertGetId(
+            $this->questionRow($otherClassId, 'Other teacher question?')
+        );
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/update_submitted_question.php', [
+                'question_id' => $questionId,
+                'question' => 'Tampered question?',
+                'choice_a' => 'A',
+                'choice_b' => 'B',
+                'choice_c' => 'C',
+                'choice_d' => 'D',
+                'answer' => 'A',
+            ])
+            ->assertNotFound()
+            ->assertJsonPath('success', false);
+
+        $this->assertDatabaseHas('questions', [
+            'id' => $questionId,
+            'question' => 'Other teacher question?',
+        ]);
+    }
+
+    public function test_question_sets_can_be_archived_and_restored(): void
+    {
+        [$teacherId, $classId] = $this->createTeacherClass();
+        DB::table('questions')->insert([
+            $this->questionRow($classId, 'Set question one?'),
+            $this->questionRow($classId, 'Set question two?'),
+        ]);
+        $set = [
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'quiz',
+            'quarter' => 2,
+            'sequence_number' => 1,
+        ];
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/archive_question_set.php', $set)
+            ->assertOk()
+            ->assertJsonPath('archived', true)
+            ->assertJsonPath('updated', 2);
+        $this->assertSame(2, DB::table('questions')->whereNotNull('archived_at')->count());
+        $this->getJson('/backend/get_quiz_numbers.php?class_id=' . $classId . '&subject=math&type=quiz&quarter=2')
+            ->assertExactJson(['quiz_numbers' => []]);
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/restore_question_set.php', $set)
+            ->assertOk()
+            ->assertJsonPath('archived', false)
+            ->assertJsonPath('updated', 2);
+        $this->assertSame(0, DB::table('questions')->whereNotNull('archived_at')->count());
+        $this->getJson('/backend/get_quiz_numbers.php?class_id=' . $classId . '&subject=math&type=quiz&quarter=2')
+            ->assertExactJson(['quiz_numbers' => [1]]);
     }
 
     public function test_student_without_explicit_class_id_can_fetch_questions_from_any_linked_class(): void
@@ -529,6 +736,8 @@ class TeacherQuestionCsvUploadTest extends TestCase
                     'choice_c' => 'C',
                     'choice_d' => 'D',
                     'answer' => 'B',
+                    'topic' => 'Addition',
+                    'learning_competency' => 'Solve addition problems.',
                 ]],
             ])
             ->assertOk()
@@ -537,7 +746,47 @@ class TeacherQuestionCsvUploadTest extends TestCase
 
         $this->assertDatabaseCount('questions', 2);
         $this->assertDatabaseHas('questions', ['question' => 'Existing question?']);
-        $this->assertDatabaseHas('questions', ['question' => 'Imported question?']);
+        $this->assertDatabaseHas('questions', [
+            'question' => 'Imported question?',
+            'topic' => 'Addition',
+            'learning_competency' => 'Solve addition problems.',
+        ]);
+    }
+
+    public function test_save_questions_warns_before_importing_duplicates_and_allows_explicit_confirmation(): void
+    {
+        [$teacherId, $classId] = $this->createTeacherClass();
+        DB::table('questions')->insert($this->questionRow($classId, 'What is the capital of France?'));
+        $payload = [
+            'class_id' => $classId,
+            'subject' => 'math',
+            'type' => 'quiz',
+            'quarter' => 2,
+            'sequence_number' => 1,
+            'append' => true,
+            'questions' => [[
+                'question' => 'What is the capital of France',
+                'choice_a' => 'A',
+                'choice_b' => 'B',
+                'choice_c' => 'C',
+                'choice_d' => 'D',
+                'answer' => 'A',
+            ]],
+        ];
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/save_questions.php', $payload)
+            ->assertStatus(409)
+            ->assertJsonPath('duplicate_count', 1)
+            ->assertJsonPath('duplicate_warnings.0.kind', 'exact');
+        $this->assertDatabaseCount('questions', 1);
+
+        $payload['confirm_duplicates'] = true;
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/save_questions.php', $payload)
+            ->assertOk()
+            ->assertJsonPath('inserted', 1);
+        $this->assertDatabaseCount('questions', 2);
     }
 
     public function test_save_questions_uploads_exam_and_quiz_sets_to_multiple_selected_classes(): void
@@ -688,8 +937,8 @@ class TeacherQuestionCsvUploadTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('inserted', 1);
 
-        $this->assertDatabaseCount('questions', 1);
-        $this->assertDatabaseMissing('questions', ['question' => 'Existing question?']);
+        $this->assertDatabaseCount('questions', 2);
+        $this->assertNotNull(DB::table('questions')->where('question', 'Existing question?')->value('archived_at'));
         $this->assertDatabaseHas('questions', ['question' => 'Replacement question?']);
     }
 
@@ -785,6 +1034,9 @@ class TeacherQuestionCsvUploadTest extends TestCase
             'choice_c' => 'C',
             'choice_d' => 'D',
             'answer' => 'A',
+            'topic' => null,
+            'learning_competency' => null,
+            'archived_at' => null,
             'created_at' => now(),
             'updated_at' => now(),
         ];
