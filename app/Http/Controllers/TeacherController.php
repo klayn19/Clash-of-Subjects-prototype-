@@ -203,14 +203,16 @@ class TeacherController extends Controller
 
         $classes = DB::table('classes')
             ->leftJoin('class_students', 'classes.id', '=', 'class_students.class_id')
+            ->leftJoin('sections', 'sections.name', '=', 'classes.section')
             ->select(
                 'classes.id',
                 'classes.name',
                 'classes.section',
+                'sections.enrollment_code',
                 DB::raw('COUNT(DISTINCT class_students.student_id) as student_count')
             )
             ->where('classes.teacher_id', $teacherId)
-            ->groupBy('classes.id', 'classes.name', 'classes.section')
+            ->groupBy('classes.id', 'classes.name', 'classes.section', 'sections.enrollment_code')
             ->orderBy('classes.id')
             ->get();
 

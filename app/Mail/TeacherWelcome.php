@@ -15,6 +15,7 @@ class TeacherWelcome extends Mailable
     public function __construct(
         public string $teacherName,
         public string $subjectName,
+        public array $assignedSections = [],
     ) {
     }
 

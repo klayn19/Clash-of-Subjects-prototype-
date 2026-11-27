@@ -850,6 +850,33 @@
     let mistakesAnswersCount = 0;
     let isAnswered = false;
 
+    function jumbleQuestionChoices(question) {
+      const correctKey = String(question.answer || '').trim().toUpperCase();
+      const choices = ['A', 'B', 'C', 'D'].map(key => ({
+        key,
+        text: question[key]
+      }));
+
+      if (!choices.some(choice => choice.key === correctKey)) {
+        return { ...question };
+      }
+
+      for (let index = choices.length - 1; index > 0; index--) {
+        const randomIndex = Math.floor(Math.random() * (index + 1));
+        [choices[index], choices[randomIndex]] = [choices[randomIndex], choices[index]];
+      }
+
+      const jumbledQuestion = { ...question };
+      choices.forEach((choice, index) => {
+        jumbledQuestion[['A', 'B', 'C', 'D'][index]] = choice.text;
+        if (choice.key === correctKey) {
+          jumbledQuestion.answer = ['A', 'B', 'C', 'D'][index];
+        }
+      });
+
+      return jumbledQuestion;
+    }
+
     // Start a quiz arena session
     function selectSubject(subject) {
       currentSubject = subject;
@@ -873,7 +900,7 @@
         })
         .then(async data => {
           if (data.success && data.questions && data.questions.length > 0) {
-            questionsList = data.questions;
+            questionsList = data.questions.map(jumbleQuestionChoices);
             currentIndex = 0;
             correctAnswersCount = 0;
             mistakesAnswersCount = 0;

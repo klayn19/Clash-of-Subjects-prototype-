@@ -63,6 +63,25 @@ class QuizBeeAccessTest extends TestCase
         parent::tearDown();
     }
 
+    public function test_regular_gameplay_passes_student_mission_points_to_unity(): void
+    {
+        Schema::table('users', function (Blueprint $table) {
+            $table->unsignedInteger('mission_points')->default(0);
+        });
+
+        $studentId = $this->createUser('student');
+        DB::table('users')->where('id', $studentId)->update(['mission_points' => 200]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->get('/gameplay')
+            ->assertOk()
+            ->assertSee('data-mission-points="200"', false)
+            ->assertSee("['Photon', 'PhotonLobby']", false)
+            ->assertSee("SendMessage(gameObjectName, 'SetMissionPoints', missionPoints)", false);
+    }
+
     public function test_teacher_issues_code_and_student_can_redeem_it_once(): void
     {
         $teacherId = $this->createUser('teacher');

@@ -18,6 +18,17 @@
       <div style="margin:24px 0;padding:18px;text-align:center;background:#090d1e;border:2px solid #f0c030;color:#f0c030;font-size:22px;font-weight:bold;">
         {{ $subjectName }}
       </div>
+      @if(count($assignedSections) > 0)
+      <p>Your assigned section{{ count($assignedSections) === 1 ? '' : 's' }} and class code{{ count($assignedSections) === 1 ? '' : 's' }}:</p>
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:12px 0 24px;border-collapse:collapse;">
+        @foreach($assignedSections as $section)
+        <tr>
+          <td style="padding:12px 14px;border:1px solid #1e2a50;text-align:left;color:#dce7ff;">{{ $section['name'] }}</td>
+          <td style="padding:12px 14px;border:1px solid #1e2a50;text-align:right;color:#f0c030;font-size:16px;font-weight:bold;letter-spacing:2px;">{{ $section['code'] }}</td>
+        </tr>
+        @endforeach
+      </table>
+      @endif
       <p>You can now sign in to Clash of Subject using the email address and password provided during registration.</p>
       <p style="margin-top:28px;color:#8ca9e6;font-size:12px;">This is an automated message. Please do not reply.</p>
     </div>

@@ -716,6 +716,14 @@
     }
     .leaderboard-load-button:active { transform: translateY(1px); }
     .leaderboard-load-button:disabled { opacity: 0.65; cursor: wait; }
+    .mission-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px;
+    }
+    @media (max-width: 900px) {
+      .mission-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     @media (max-width: 768px) {
       .leaderboard-filter-row { align-items: stretch; flex-direction: column; }
       .leaderboard-filter-label { margin-top: 4px; }
@@ -1712,6 +1720,7 @@
     }
     @media (max-width: 540px) {
       .main { padding: 12px; }
+      .mission-grid { grid-template-columns: 1fr; }
       .panel { padding: 17px 14px; margin-bottom: 14px; border-radius: 14px; }
       .panel-title { padding-bottom: 12px; margin-bottom: 16px; font-size: 14px; }
       .game-modes-panel { padding: 16px 13px; }
@@ -1827,6 +1836,11 @@
       </div>
       <button class="nav-btn {{ $activeSection === 'grades' ? 'active' : '' }}" onclick="showSection('grades', this)">
         <i class="fas fa-gamepad"></i>GAME &amp; GRADES
+      </button>
+      <div class="nav-divider"></div>
+      <button class="nav-btn" onclick="showSection('missions', this)">
+        <i class="fas fa-scroll"></i>MISSIONS
+        <span style="margin-left:auto;background:rgba(245,200,75,0.14);color:var(--gold);border-radius:999px;padding:2px 7px;font-size:10px;">{{ $missionPoints }}</span>
       </button>
       <div class="nav-divider"></div>
       <button class="nav-btn" onclick="showSection('quizbee-history', this)">
@@ -2054,6 +2068,83 @@
               {{ $selectedGradeSubject !== '' || $selectedGradeType !== '' ? 'No grades match these filters.' : 'No grades available yet.' }}
             </p>
           @endif
+        </div>
+      </section>
+
+      <section id="section-missions" class="section">
+        <div class="panel">
+          <div class="corner-bl"></div><div class="corner-br"></div>
+          <div class="panel-title">DAILY MISSIONS</div>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:18px;">
+            <div>
+              <div style="color:var(--text-muted);font-size:11px;letter-spacing:0.12em;">MISSION POINTS</div>
+              <div style="color:var(--gold);font-family:'Cinzel',serif;font-size:30px;font-weight:700;">{{ $missionPoints }}</div>
+            </div>
+            <div style="min-width:160px;padding:12px 16px;border:1px solid rgba(245,200,75,0.28);border-radius:12px;background:rgba(245,200,75,0.08);text-align:center;">
+              <div style="color:var(--text-muted);font-size:10px;letter-spacing:0.12em;">DAILY LOGIN STREAK</div>
+              <div style="color:#fff;font-size:20px;font-weight:700;">{{ $missionStreak }} day{{ $missionStreak === 1 ? '' : 's' }}</div>
+            </div>
+          </div>
+
+          <div id="missionFeedback" role="status" aria-live="polite" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:8px;background:rgba(245,200,75,0.1);color:var(--gold);"></div>
+
+          <div class="mission-grid">
+            @foreach($missions as $mission)
+              <article data-mission-card="{{ $mission->key }}" style="padding:16px;border:1px solid var(--line);border-radius:14px;background:linear-gradient(135deg,rgba(28,43,77,0.58),rgba(9,16,34,0.78));">
+                <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;">
+                  <span style="display:grid;place-items:center;width:42px;height:42px;border-radius:50%;background:rgba(245,200,75,0.1);border:1px solid rgba(245,200,75,0.28);color:var(--gold);">
+                    <i class="fas {{ $mission->icon }}" aria-hidden="true"></i>
+                  </span>
+                  <span style="color:var(--gold);font-size:11px;font-weight:700;">+{{ $mission->reward }} XP</span>
+                </div>
+                <h3 style="margin:14px 0 6px;font-family:'Cinzel',serif;font-size:15px;color:#eff3ff;">{{ $mission->title }}</h3>
+                <p style="min-height:38px;margin:0;color:var(--text-muted);font-size:12px;line-height:1.55;">{{ $mission->description }}</p>
+                <div style="margin-top:14px;height:7px;overflow:hidden;border-radius:999px;background:#091126;border:1px solid var(--line);">
+                  <div style="width:{{ $mission->progress_percent }}%;height:100%;border-radius:inherit;background:{{ $mission->completed ? '#27ae60' : '#f5c84b' }};"></div>
+                </div>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;">
+                  <span style="color:var(--text-dim);font-size:11px;">{{ $mission->progress }} / {{ $mission->target }}</span>
+                  @if($mission->claimed)
+                    <span style="color:#7ce2ac;font-size:11px;font-weight:700;">CLAIMED</span>
+                  @elseif($mission->completed)
+                    <button type="button" class="pixel-btn" style="padding:7px 10px;font-size:10px;" data-claim-mission="{{ $mission->key }}">CLAIM</button>
+                  @else
+                    <span style="color:var(--text-muted);font-size:11px;">IN PROGRESS</span>
+                  @endif
+                </div>
+              </article>
+            @endforeach
+          </div>
+
+          <div style="margin-top:30px;">
+            <div class="panel-title" style="margin-bottom:14px;">CHARACTER UNLOCKS</div>
+            <p style="margin:-4px 0 16px;color:var(--text-muted);font-size:13px;">
+              Earn mission points to unlock new heroes. {{ $missionPoints }} points earned.
+            </p>
+            <div class="mission-grid">
+              @foreach($characterUnlocks as $character)
+                <article style="padding:16px;border:1px solid {{ $character->unlocked ? 'rgba(66,201,139,0.42)' : 'var(--line)' }};border-radius:14px;background:{{ $character->unlocked ? 'linear-gradient(135deg,rgba(39,174,96,0.12),rgba(9,16,34,0.78))' : 'linear-gradient(135deg,rgba(28,43,77,0.42),rgba(9,16,34,0.78))' }};">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;">
+                    <span style="display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:{{ $character->unlocked ? 'rgba(66,201,139,0.12)' : 'rgba(255,255,255,0.04)' }};border:1px solid {{ $character->unlocked ? 'rgba(66,201,139,0.4)' : 'var(--line)' }};color:{{ $character->unlocked ? '#7ce2ac' : 'var(--text-muted)' }};">
+                      <i class="fas {{ $character->icon }}" aria-hidden="true"></i>
+                    </span>
+                    <span style="font-size:10px;font-weight:700;letter-spacing:0.1em;color:{{ $character->unlocked ? '#7ce2ac' : 'var(--text-muted)' }};">
+                      {{ $character->unlocked ? 'UNLOCKED' : 'LOCKED' }}
+                    </span>
+                  </div>
+                  <h3 style="margin:14px 0 6px;font-family:'Cinzel',serif;font-size:16px;color:#eff3ff;">{{ $character->name }}</h3>
+                  <p style="min-height:36px;margin:0;color:var(--text-muted);font-size:12px;">{{ $character->description }}</p>
+                  <div style="margin-top:14px;height:7px;overflow:hidden;border-radius:999px;background:#091126;border:1px solid var(--line);">
+                    <div style="width:{{ $character->progress_percent }}%;height:100%;border-radius:inherit;background:{{ $character->unlocked ? '#42c98b' : '#f5c84b' }};"></div>
+                  </div>
+                  <div style="margin-top:8px;color:var(--text-dim);font-size:11px;">
+                    {{ $missionPoints }} / {{ $character->points_required }} MISSION POINTS
+                  </div>
+                </article>
+              @endforeach
+            </div>
+          </div>
         </div>
       </section>
 
@@ -2311,6 +2402,41 @@ function showSection(id, btn) {
   document.getElementById('section-' + id).classList.add('active');
   btn.classList.add('active');
 }
+
+document.querySelectorAll('[data-claim-mission]').forEach(button => {
+  button.addEventListener('click', async () => {
+    const key = button.dataset.claimMission;
+    const feedback = document.getElementById('missionFeedback');
+    button.disabled = true;
+    feedback.style.display = 'block';
+    feedback.textContent = 'Claiming reward...';
+
+    try {
+      const response = await fetch(`/student/missions/${encodeURIComponent(key)}/claim`, {
+        method: 'POST',
+        headers: {
+          'Accept': 'application/json',
+          'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+        }
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) {
+        throw new Error(data.message || 'Could not claim mission reward.');
+      }
+
+      feedback.textContent = data.message;
+      const card = document.querySelector(`[data-mission-card="${key}"]`);
+      const claimControl = card?.querySelector('[data-claim-mission]');
+      if (claimControl) {
+        claimControl.outerHTML = '<span style="color:#7ce2ac;font-size:11px;font-weight:700;">CLAIMED</span>';
+      }
+      window.location.reload();
+    } catch (error) {
+      feedback.textContent = error.message;
+      button.disabled = false;
+    }
+  });
+});
 
 document.getElementById('studentLeaderboardLoad')?.addEventListener('click', loadStudentLeaderboard);
 

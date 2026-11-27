@@ -12,6 +12,89 @@ use App\Support\QuestionAnswer;
 
 class StudentController extends Controller
 {
+    private function missionDefinitions(): array
+    {
+        return [
+            'daily_login' => [
+                'title' => 'Daily Login',
+                'description' => 'Visit the student dashboard today.',
+                'target' => 1,
+                'reward' => 10,
+                'icon' => 'fa-calendar-check',
+            ],
+            'login_streak' => [
+                'title' => '3-Day Login Streak',
+                'description' => 'Log in on three consecutive days.',
+                'target' => 3,
+                'reward' => 30,
+                'icon' => 'fa-fire',
+            ],
+            'play_match' => [
+                'title' => 'Play a Match',
+                'description' => 'Complete one multiplayer match.',
+                'target' => 1,
+                'reward' => 15,
+                'icon' => 'fa-gamepad',
+            ],
+            'win_match' => [
+                'title' => 'Win a Match',
+                'description' => 'Win one multiplayer match.',
+                'target' => 1,
+                'reward' => 20,
+                'icon' => 'fa-trophy',
+            ],
+            'win_streak' => [
+                'title' => 'Win 3 in a Row',
+                'description' => 'Win three multiplayer matches consecutively.',
+                'target' => 3,
+                'reward' => 40,
+                'icon' => 'fa-fire',
+            ],
+        ];
+    }
+
+    private function ensureMission(int $studentId, string $key, string $date, int $progressIncrement = 0): object
+    {
+        $definition = $this->missionDefinitions()[$key];
+        $mission = DB::table('student_missions')
+            ->where('student_id', $studentId)
+            ->where('mission_key', $key)
+            ->where('mission_date', $date)
+            ->first();
+
+        $progress = $mission ? (int) $mission->progress : 0;
+        $target = (int) $definition['target'];
+        $progress = min($target, $progress + $progressIncrement);
+        $now = now();
+
+        if (!$mission) {
+            $id = DB::table('student_missions')->insertGetId([
+                'student_id' => $studentId,
+                'mission_key' => $key,
+                'mission_date' => $date,
+                'progress' => $progress,
+                'target' => $target,
+                'reward_points' => (int) $definition['reward'],
+                'completed_at' => $progress >= $target ? $now : null,
+                'claimed_at' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            $mission = DB::table('student_missions')->where('id', $id)->first();
+        } elseif ($progressIncrement > 0 && $progress !== (int) $mission->progress) {
+            DB::table('student_missions')
+                ->where('id', $mission->id)
+                ->update([
+                    'progress' => $progress,
+                    'completed_at' => $progress >= $target ? ($mission->completed_at ?: $now) : null,
+                    'updated_at' => $now,
+                ]);
+            $mission = DB::table('student_missions')->where('id', $mission->id)->first();
+        }
+
+        return $mission;
+    }
+
     public function index(Request $request)
     {
         if (session('user_role') !== 'student' || !session('user_id')) {
@@ -110,7 +193,109 @@ class StudentController extends Controller
                 ->groupBy('id');
         }
 
-        return view('student.dashboard', compact('scores', 'notes', 'notificationNotes', 'unreadNotes', 'multiplayerWins', 'multiplayerHistory', 'leaderboardClasses', 'quizbeeAttempts', 'quizbeeHistoryAvailable', 'activeSection', 'gradeSubjects', 'selectedGradeSubject', 'selectedGradeType', 'studentProfile'));
+        $missions = collect();
+        $missionPoints = 0;
+        $missionStreak = 0;
+        $characterUnlocks = collect([
+            [
+                'key' => 'spearman',
+                'name' => 'Spearman',
+                'description' => 'A steadfast frontline fighter.',
+                'points_required' => 105,
+                'icon' => 'fa-khanda',
+            ],
+            [
+                'key' => 'bowman',
+                'name' => 'Bowman',
+                'description' => 'A precise ranged specialist.',
+                'points_required' => 200,
+                'icon' => 'fa-bullseye',
+            ],
+            [
+                'key' => 'wizard',
+                'name' => 'Wizard',
+                'description' => 'A master of arcane knowledge.',
+                'points_required' => 250,
+                'icon' => 'fa-hat-wizard',
+            ],
+        ])->map(function (array $character) use ($missionPoints) {
+            $character['unlocked'] = $missionPoints >= $character['points_required'];
+            $character['progress_percent'] = min(100, (int) round(
+                ($missionPoints / $character['points_required']) * 100
+            ));
+
+            return (object) $character;
+        });
+
+        if (Schema::hasTable('student_missions')) {
+            $today = now('Asia/Manila')->toDateString();
+            $this->ensureMission((int) $studentId, 'daily_login', $today, 1);
+
+            foreach ($this->missionDefinitions() as $key => $definition) {
+                $row = $this->ensureMission((int) $studentId, $key, $today);
+                $missions->put($key, (object) array_merge($definition, [
+                    'key' => $key,
+                    'progress' => (int) $row->progress,
+                    'target' => (int) $row->target,
+                    'reward' => (int) $row->reward_points,
+                    'completed' => $row->completed_at !== null,
+                    'claimed' => $row->claimed_at !== null,
+                    'progress_percent' => $row->target > 0
+                        ? min(100, round(((int) $row->progress / (int) $row->target) * 100))
+                        : 0,
+                ]));
+            }
+
+            $missionPoints = (int) DB::table('users')
+                ->where('id', $studentId)
+                ->value('mission_points');
+
+            $characterUnlocks = $characterUnlocks->map(function ($character) use ($missionPoints) {
+                $character->unlocked = $missionPoints >= $character->points_required;
+                $character->progress_percent = min(100, (int) round(
+                    ($missionPoints / $character->points_required) * 100
+                ));
+
+                return $character;
+            });
+
+            $dailyDates = DB::table('student_missions')
+                ->where('student_id', $studentId)
+                ->where('mission_key', 'daily_login')
+                ->whereNotNull('completed_at')
+                ->orderByDesc('mission_date')
+                ->pluck('mission_date')
+                ->map(fn ($date) => (string) $date)
+                ->all();
+            $streakDate = now('Asia/Manila')->startOfDay();
+            foreach ($dailyDates as $date) {
+                if ($date === $streakDate->toDateString()) {
+                    $missionStreak++;
+                    $streakDate->subDay();
+                } else {
+                    break;
+                }
+            }
+
+            $loginMission = DB::table('student_missions')
+                ->where('student_id', $studentId)
+                ->where('mission_key', 'login_streak')
+                ->where('mission_date', $today)
+                ->first();
+            $loginProgress = min(3, $missionStreak);
+            if ($loginMission) {
+                $now = now();
+                DB::table('student_missions')
+                    ->where('id', $loginMission->id)
+                    ->update([
+                        'progress' => $loginProgress,
+                        'completed_at' => $loginProgress >= 3 ? ($loginMission->completed_at ?: $now) : null,
+                        'updated_at' => $now,
+                    ]);
+            }
+        }
+
+        return view('student.dashboard', compact('scores', 'notes', 'notificationNotes', 'unreadNotes', 'multiplayerWins', 'multiplayerHistory', 'leaderboardClasses', 'quizbeeAttempts', 'quizbeeHistoryAvailable', 'activeSection', 'gradeSubjects', 'selectedGradeSubject', 'selectedGradeType', 'studentProfile', 'missions', 'missionPoints', 'missionStreak', 'characterUnlocks'));
     }
 
     public function recordQuizbeeAnswer(Request $request)
@@ -294,6 +479,58 @@ class StudentController extends Controller
             ->update(['read_at' => now(), 'updated_at' => now()]);
 
         return response()->json(['success' => true, 'unread_count' => 0]);
+    }
+
+    public function claimMission(string $missionKey)
+    {
+        if (session('user_role') !== 'student' || !session('user_id')) {
+            return response()->json(['success' => false, 'message' => 'Please log in as a student.'], 403);
+        }
+        if (!Schema::hasTable('student_missions') || !in_array($missionKey, ['daily_login', 'login_streak', 'play_match', 'win_match', 'win_streak'], true)) {
+            return response()->json(['success' => false, 'message' => 'This mission is unavailable.'], 404);
+        }
+
+        $studentId = (int) session('user_id');
+        $today = now('Asia/Manila')->toDateString();
+        $mission = DB::table('student_missions')
+            ->where('student_id', $studentId)
+            ->where('mission_key', $missionKey)
+            ->where('mission_date', $today)
+            ->first();
+
+        if (!$mission || !$mission->completed_at || $mission->claimed_at) {
+            return response()->json(['success' => false, 'message' => 'Mission is not available to claim.'], 409);
+        }
+
+        $claimed = DB::transaction(function () use ($mission, $studentId) {
+            $now = now();
+            $updated = DB::table('student_missions')
+                ->where('id', $mission->id)
+                ->whereNull('claimed_at')
+                ->update(['claimed_at' => $now, 'updated_at' => $now]);
+
+            if ($updated === 1) {
+                DB::table('users')
+                    ->where('id', $studentId)
+                    ->update([
+                        'mission_points' => DB::raw('COALESCE(mission_points, 0) + ' . (int) $mission->reward_points),
+                        'updated_at' => $now,
+                    ]);
+                return true;
+            }
+            return false;
+        });
+
+        if (!$claimed) {
+            return response()->json(['success' => false, 'message' => 'Mission reward was already claimed.'], 409);
+        }
+
+        $missionPoints = (int) DB::table('users')->where('id', $studentId)->value('mission_points');
+        return response()->json([
+            'success' => true,
+            'mission_points' => $missionPoints,
+            'message' => 'Mission reward claimed.',
+        ]);
     }
 
     public function redeemQuizBeeCode(Request $request)

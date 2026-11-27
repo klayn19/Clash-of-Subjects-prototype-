@@ -1113,6 +1113,79 @@
     .leaderboard-load-button:active { transform: translateY(1px); }
     .leaderboard-load-button:disabled { opacity: 0.65; cursor: wait; }
 
+    .report-metric-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-top: 12px;
+    }
+    .report-metric-card {
+      min-height: 82px;
+      padding: 14px;
+      background: linear-gradient(135deg, rgba(28, 43, 77, 0.58), rgba(9, 16, 34, 0.78));
+      border: 1px solid var(--blue-mid);
+      border-radius: 12px;
+    }
+    .report-metric-card small {
+      display: block;
+      color: var(--text-muted);
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      margin-bottom: 8px;
+    }
+    .report-metric-card strong {
+      color: #eff3ff;
+      font-size: 22px;
+    }
+    .report-summary-banner {
+      margin-top: 18px;
+      padding: 16px;
+      background: linear-gradient(135deg, rgba(245, 200, 75, 0.1), rgba(23, 36, 67, 0.78));
+      border: 1px solid rgba(245, 200, 75, 0.32);
+      border-radius: 12px;
+    }
+
+    @media (max-width: 900px) {
+      .report-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .report-metric-grid { grid-template-columns: 1fr; }
+    }
+
+    @media print {
+      body * { visibility: hidden !important; }
+      #section-submissions,
+      #section-submissions * { visibility: visible !important; }
+      #section-submissions {
+        display: block !important;
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        background: #fff !important;
+        color: #111 !important;
+      }
+      #section-submissions .corner-tl,
+      #section-submissions .corner-tr,
+      #section-submissions .corner-bl,
+      #section-submissions .corner-br,
+      #section-submissions .filter-row,
+      #section-submissions .student-pagination,
+      #section-submissions .no-print { display: none !important; }
+      #section-submissions .panel-title,
+      #section-submissions .report-metric-card small,
+      #section-submissions p,
+      #section-submissions span,
+      #section-submissions th,
+      #section-submissions td { color: #111 !important; text-shadow: none !important; }
+      #section-submissions .panel,
+      #section-submissions .report-metric-card,
+      #section-submissions .report-summary-banner {
+        background: #fff !important;
+        border: 1px solid #999 !important;
+        box-shadow: none;
+      }
+    }
+
     /* ===== SHARED DASHBOARD DESIGN SYSTEM ===== */
     :root {
       --gold: #f5c84b;
@@ -1638,6 +1711,11 @@
             @if($c->section)
             <div style="font-family:'Outfit',sans-serif;font-size:12px;color:var(--text-muted);margin-bottom:8px;text-align:center;line-height:1.8;letter-spacing:0.06em;">
               {{ $c->section }}
+            </div>
+            <div style="margin:-2px 0 10px;text-align:center;">
+              <span style="display:inline-block;padding:5px 9px;border:1px solid var(--gold-dim);border-radius:999px;background:rgba(245,200,75,0.08);color:var(--gold);font-size:11px;font-weight:700;letter-spacing:0.12em;">
+                CLASS CODE: {{ $c->enrollment_code ?: 'N/A' }}
+              </span>
             </div>
             @endif
             <div class="class-label" style="margin-bottom:10px;">{{ $c->student_count }} student(s)</div>
@@ -2323,7 +2401,7 @@
 
     <!-- ===== SUBMISSIONS & ANALYTICS SECTION ===== -->
     <section id="section-submissions" class="section" data-teacher-subject="{{ $assignedSubject ?? '' }}">
-      <div class="panel">
+      <div class="panel" id="teacher-report-panel">
         <div class="corner-bl"></div><div class="corner-br"></div>
         <div class="panel-title">📥 SUBMISSIONS &amp; LEADERBOARD</div>
 
@@ -2332,7 +2410,7 @@
           <select class="pixel-select" style="width:auto;margin:0;" id="analyticsClass">
             <option value="">-- Select Class --</option>
                     @foreach($classes as $c)
-            <option value="{{ $c->id }}">{{ $c->name }} {{ $c->section ? ' - '.$c->section : '' }}</option>
+            <option value="{{ $c->id }}">{{ $c->name }}{{ $c->section ? ' - '.$c->section : '' }}{{ $c->enrollment_code ? ' (Code: '.$c->enrollment_code.')' : '' }}</option>
           @endforeach
           </select>
           <label class="filter-label" for="submissionsTypeFilter">ASSESSMENT:</label>
@@ -2342,6 +2420,7 @@
             <option value="exam">Exam</option>
           </select>
           <button class="pixel-btn pixel-btn-outline" type="button" onclick="loadAnalytics()">LOAD DATA</button>
+          <button class="pixel-btn pixel-btn-outline no-print" type="button" onclick="printTeacherReport()">PRINT REPORT</button>
         </div>
         <p id="submissionsSubjectFilter" style="margin:0 0 12px;color:var(--text-muted);font-size:13px;"></p>
 
@@ -2379,20 +2458,31 @@
             <div id="analyticsLoading" style="color:var(--text-muted); font-size:18px; text-align:center; position:absolute; inset:0; display:flex; align-items:center; justify-content:center;">Select a class and load graph</div>
           </div>
           <!-- Stat Summary -->
-          <div id="analyticsSummary" style="display:none; flex-direction:column; gap:18px;">
-            <div style="font-family:'Cinzel',serif; font-size:14px; font-weight:700; color:var(--gold); letter-spacing:0.1em; margin-bottom:6px;">CLASS OVERVIEW</div>
-            <div style="display:flex; align-items:center; gap:14px;">
-              <div style="width:18px;height:18px;background:#27ae60;border:2px solid #1a6e3c;flex-shrink:0;"></div>
-              <span style="font-family:'Outfit',sans-serif;font-size:13px;color:#fff;">PASSED <span id="passedCount" style="color:#27ae60;">0</span> students</span>
+          <div id="analyticsSummary" style="display:none;width:min(520px,100%);">
+            <div style="font-family:'Cinzel',serif;font-size:14px;font-weight:700;color:var(--gold);letter-spacing:0.1em;margin-bottom:2px;">CLASS OVERVIEW</div>
+            <div class="report-metric-grid">
+              <div class="report-metric-card">
+                <small>PASSED</small>
+                <strong id="passedCount" style="color:#7ce2ac;">0</strong>
+              </div>
+              <div class="report-metric-card">
+                <small>FAILED</small>
+                <strong id="failedCount" style="color:#ffabb0;">0</strong>
+              </div>
+              <div class="report-metric-card">
+                <small>PASS RATE</small>
+                <strong id="passRate" style="color:var(--gold);">—</strong>
+              </div>
+              <div class="report-metric-card">
+                <small>AVERAGE / RANGE</small>
+                <strong id="averageRange">—</strong>
+              </div>
             </div>
-            <div style="display:flex; align-items:center; gap:14px;">
-              <div style="width:18px;height:18px;background:#c0392b;border:2px solid #7b241c;flex-shrink:0;"></div>
-              <span style="font-family:'Outfit',sans-serif;font-size:13px;color:#fff;">FAILED <span id="failedCount" style="color:#c0392b;">0</span> students</span>
-            </div>
-            <div style="margin-top:10px;padding:12px 16px;background:var(--blue-ui);border:2px solid var(--blue-mid);">
-              <div style="font-family:'Outfit',sans-serif;font-size:11px;color:var(--text-muted);margin-bottom:6px;">PASS RATE</div>
-              <div id="passRate" style="font-family:'Outfit',sans-serif;font-size:22px;font-weight:700;color:var(--gold);">—</div>
-            </div>
+          </div>
+
+          <div class="report-summary-banner">
+            <div style="font-family:'Cinzel',serif;font-size:14px;font-weight:700;color:var(--gold);margin-bottom:8px;">REPORT SUMMARY</div>
+            <p id="analyticsSummaryText" style="margin:0;color:#fff;font-size:13px;">No report data loaded.</p>
           </div>
 
           <div style="margin-top:24px;padding-top:20px;border-top:2px solid var(--blue-mid);">
@@ -4145,6 +4235,14 @@ let submissionsPage = 1;
 const submissionsPageSize = 10;
 const teacherSubject = document.getElementById('section-submissions').dataset.teacherSubject.trim().toLowerCase();
 
+function printTeacherReport() {
+  if (!document.getElementById('analyticsClass').value) {
+    document.getElementById('analyticsLoading').textContent = 'Select a class before printing.';
+    return;
+  }
+  window.print();
+}
+
 async function loadAnalytics() {
   if (!teacherSubject) {
     document.getElementById('analyticsLoading').textContent = 'No subject is assigned to this teacher account.';
@@ -4319,6 +4417,7 @@ document.getElementById('submissionsTypeFilter').addEventListener('change', () =
   if (loadedAnalyticsData !== null) {
     submissionsPage = 1;
     renderSubmissionsTable(loadedAnalyticsData);
+    renderChart(loadedAnalyticsData);
   }
 });
 
@@ -4331,9 +4430,15 @@ function renderChart(analyticsData) {
 
   if (myChart) myChart.destroy();
 
+  const selectedType = document.getElementById('submissionsTypeFilter').value;
+  const filteredData = analyticsData.filter(score =>
+    String(score.subject || '').trim().toLowerCase() === teacherSubject &&
+    (selectedType === 'all' || String(score.type || '').trim().toLowerCase() === selectedType)
+  );
+
   // Compute per-student average percent; pass = avg >= 75
   const studentTotals = {};
-  analyticsData.forEach(r => {
+  filteredData.forEach(r => {
     if (!studentTotals[r.student_id]) {
       studentTotals[r.student_id] = { correct: 0, total: 0 };
     }
@@ -4342,19 +4447,39 @@ function renderChart(analyticsData) {
   });
 
   let passed = 0, failed = 0;
+  const studentPercentages = [];
   Object.values(studentTotals).forEach(s => {
     const pct = s.total > 0 ? (s.correct / s.total) * 100 : 0;
+    studentPercentages.push(pct);
     if (pct >= 75) passed++; else failed++;
   });
 
   const total = passed + failed;
   const passRate = total > 0 ? Math.round((passed / total) * 100) : 0;
+  const averagePercent = studentPercentages.length
+    ? Math.round(studentPercentages.reduce((sum, pct) => sum + pct, 0) / studentPercentages.length)
+    : 0;
+  const highestPercent = studentPercentages.length ? Math.max(...studentPercentages) : null;
+  const lowestPercent = studentPercentages.length ? Math.min(...studentPercentages) : null;
+  const status = total === 0
+    ? 'No submissions are available for this report filter.'
+    : averagePercent >= 86
+      ? 'Overall class performance is excellent.'
+      : averagePercent >= 75
+        ? 'Overall class performance is good.'
+        : 'Overall class performance needs improvement.';
 
   // Update summary cards
   document.getElementById('passedCount').textContent = passed;
   document.getElementById('failedCount').textContent = failed;
   document.getElementById('passRate').textContent    = passRate + '%';
+  document.getElementById('averageRange').textContent = total
+    ? `${averagePercent}% / ${Math.round(lowestPercent)}–${Math.round(highestPercent)}`
+    : '—';
   document.getElementById('analyticsSummary').style.display = 'flex';
+  document.getElementById('analyticsSummaryText').textContent = total
+    ? `${status} Average: ${averagePercent}%. Highest: ${Math.round(highestPercent)}%. Lowest: ${Math.round(lowestPercent)}%.`
+    : status;
 
   const ctx = cvs.getContext('2d');
   Chart.defaults.color = '#fff';

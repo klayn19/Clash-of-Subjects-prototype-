@@ -9,6 +9,52 @@ use App\Services\QuizbeeHistory;
 
 class ScoreController extends Controller
 {
+    private function setMissionProgress(int $studentId, string $key, int $progress): void
+    {
+        if (!Schema::hasTable('student_missions')) {
+            return;
+        }
+
+        $definitions = [
+            'play_match' => ['target' => 1, 'reward' => 15],
+            'win_match' => ['target' => 1, 'reward' => 20],
+            'win_streak' => ['target' => 3, 'reward' => 40],
+        ];
+        $definition = $definitions[$key];
+        $today = now('Asia/Manila')->toDateString();
+        $progress = min((int) $definition['target'], $progress);
+        $now = now();
+        $mission = DB::table('student_missions')
+            ->where('student_id', $studentId)
+            ->where('mission_key', $key)
+            ->where('mission_date', $today)
+            ->first();
+
+        if (!$mission) {
+            DB::table('student_missions')->insert([
+                'student_id' => $studentId,
+                'mission_key' => $key,
+                'mission_date' => $today,
+                'progress' => $progress,
+                'target' => (int) $definition['target'],
+                'reward_points' => (int) $definition['reward'],
+                'completed_at' => $progress >= (int) $definition['target'] ? $now : null,
+                'claimed_at' => null,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+            return;
+        }
+
+        DB::table('student_missions')
+            ->where('id', $mission->id)
+            ->update([
+                'progress' => $progress,
+                'completed_at' => $progress >= (int) $definition['target'] ? ($mission->completed_at ?: $now) : null,
+                'updated_at' => $now,
+            ]);
+    }
+
     public function recordMultiplayerWin(Request $request)
     {
         return $this->recordMultiplayerResult('win');
@@ -54,6 +100,27 @@ class ScoreController extends Controller
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
+
+            $this->setMissionProgress($studentId, 'play_match', 1);
+            if ($result === 'win') {
+                $this->setMissionProgress($studentId, 'win_match', 1);
+            }
+
+            $recentResults = DB::table('multiplayer_match_history')
+                ->where('student_id', $studentId)
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->limit(3)
+                ->pluck('result')
+                ->all();
+            $winStreak = 0;
+            foreach ($recentResults as $recentResult) {
+                if ($recentResult !== 'win') {
+                    break;
+                }
+                $winStreak++;
+            }
+            $this->setMissionProgress($studentId, 'win_streak', $winStreak);
 
             return $wins;
         });

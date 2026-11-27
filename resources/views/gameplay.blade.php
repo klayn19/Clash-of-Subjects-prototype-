@@ -1019,6 +1019,7 @@
 </head>
 <body
     data-student-id="{{ session('user_role') === 'student' ? session('user_id') : '' }}"
+    data-mission-points="{{ $missionPoints ?? 0 }}"
     data-get-question-url="{{ url('/api/get_question') }}"
     data-save-score-url="{{ url('/api/save_score') }}"
     data-generate-ai-question-url="{{ url('/api/generate_ai_question') }}"
@@ -1585,6 +1586,8 @@
         }
         
         const unityAssets = document.querySelector("#unity-container").dataset;
+        const missionPoints = document.body.dataset.missionPoints || "0";
+        const hasCharacterLobby = {{ $unityBuildDirectory === 'unitygame' ? 'true' : 'false' }};
         const loaderUrl = unityAssets.loaderUrl;
         const config = {
             arguments: [],
@@ -1645,6 +1648,15 @@
                 if (progressBar) progressBar.style.width = (progress * 100) + "%";
             }).then((unityInstance) => {
                 globalUnityInstance = unityInstance;
+                if (hasCharacterLobby) {
+                    ['Photon', 'PhotonLobby'].forEach(gameObjectName => {
+                        try {
+                            globalUnityInstance.SendMessage(gameObjectName, 'SetMissionPoints', missionPoints);
+                        } catch (error) {
+                            console.error(`Could not send mission points to Unity object "${gameObjectName}".`, error);
+                        }
+                    });
+                }
                 loadingBar.style.display = "none";
                 lockLandscape();
                 setTimeout(fitGameToViewport, 100);

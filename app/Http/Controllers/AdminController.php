@@ -63,6 +63,27 @@ class AdminController extends Controller
         $overallCorrect  = $scores->sum('correct');
         $overallTotal    = $scores->sum('total');
         $overallPercent  = $overallTotal > 0 ? round(($overallCorrect / $overallTotal) * 100, 2) : 0;
+        $subjectScores = $scores->groupBy('subject')->map(function ($subjectRows) {
+            $correct = $subjectRows->sum('correct');
+            $total = $subjectRows->sum('total');
+
+            return [
+                'correct' => $correct,
+                'total' => $total,
+                'percent' => $total > 0 ? round(($correct / $total) * 100, 2) : 0,
+                'submissions' => $subjectRows->count(),
+            ];
+        });
+
+        $strongestSubject = $subjectScores->sortByDesc('percent')->keys()->first();
+        $weakestSubject = $subjectScores->sortBy('percent')->keys()->first();
+        $summaryStatus = $overallTotal === 0
+            ? 'No scores recorded'
+            : ($overallPercent >= 86
+                ? 'Excellent'
+                : ($overallPercent >= 75
+                    ? 'Good'
+                    : 'Needs improvement'));
 
         return response()->json([
             'success' => true,
@@ -76,6 +97,15 @@ class AdminController extends Controller
                 'correct' => $overallCorrect,
                 'total'   => $overallTotal,
                 'percent' => $overallPercent,
+            ],
+            'summary' => [
+                'status' => $summaryStatus,
+                'strongest_subject' => $strongestSubject,
+                'strongest_percent' => $strongestSubject ? $subjectScores[$strongestSubject]['percent'] : null,
+                'weakest_subject' => $weakestSubject,
+                'weakest_percent' => $weakestSubject ? $subjectScores[$weakestSubject]['percent'] : null,
+                'submission_count' => $scores->count(),
+                'subjects' => $subjectScores,
             ],
         ]);
     }
@@ -249,6 +279,14 @@ class AdminController extends Controller
         Mail::to($teacher->email)->send(new TeacherWelcome(
             trim($teacher->first_name . ' ' . $teacher->last_name),
             ucfirst($teacher->subject),
+            Section::whereIn('id', $request->input('section_ids', []))
+                ->orderBy('name')
+                ->get(['name', 'enrollment_code'])
+                ->map(fn ($section) => [
+                    'name' => $section->name,
+                    'code' => $section->enrollment_code,
+                ])
+                ->all(),
         ));
 
         return back()->with('success', 'Teacher account created successfully!');

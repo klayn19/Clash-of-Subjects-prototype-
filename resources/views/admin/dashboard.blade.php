@@ -605,6 +605,75 @@
     ::-webkit-scrollbar-track { background: #091126; }
     ::-webkit-scrollbar-thumb { background: #39496e; border: 2px solid #0c142b; border-radius: 999px; }
 
+    .grade-report-summary {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 10px;
+      margin: 12px 0 18px;
+    }
+    .grade-report-summary-card {
+      min-height: 92px;
+      padding: 14px;
+      background: linear-gradient(135deg, rgba(28, 43, 77, 0.58), rgba(9, 16, 34, 0.78));
+      border: 1px solid var(--line);
+      border-radius: 12px;
+    }
+    .grade-report-summary-card small {
+      display: block;
+      color: #9eacc7;
+      font-size: 10px;
+      letter-spacing: 0.12em;
+      margin-bottom: 8px;
+    }
+    .grade-report-summary-card strong {
+      color: #eff3ff;
+      font-family: 'Cinzel', serif;
+      font-size: 18px;
+    }
+
+    @media print {
+      body * { visibility: hidden !important; }
+      #modalGrades,
+      #modalGrades * { visibility: visible !important; }
+      #modalGrades {
+        display: flex !important;
+        position: absolute !important;
+        inset: 0 !important;
+        min-height: 100vh;
+        background: #fff !important;
+      }
+      #modalGrades .modal-box {
+        width: 100% !important;
+        max-width: none !important;
+        max-height: none !important;
+        margin: 0;
+        overflow: visible;
+        background: #fff !important;
+        color: #111 !important;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+      }
+      #modalGrades .btn-row,
+      #modalGrades .modal-overlay-close { display: none !important; }
+      #modalGrades .modal-title,
+      #modalGrades .overall-label,
+      #modalGrades .grade-report-summary-card small,
+      #modalGrades .overall-percent,
+      #modalGrades .modal-student-meta,
+      #modalGrades .pixel-table { color: #111 !important; }
+      #modalGrades .overall-card,
+      #gradesSummary,
+      #modalGrades .grade-report-summary-card {
+        background: #fff !important;
+        border: 1px solid #999 !important;
+        box-shadow: none;
+      }
+    }
+    @media (max-width: 560px) {
+      .grade-report-summary { grid-template-columns: 1fr; }
+    }
+
     @media (max-width: 768px) {
       .sidebar {
         padding: 0 0 20px !important;
@@ -1157,11 +1226,31 @@
       </div>
     </div>
 
+    <div id="gradesSummary" style="display:none;">
+      <div style="font-family:'Cinzel',serif;font-size:14px;font-weight:700;color:var(--gold);margin-bottom:10px;">PERFORMANCE SUMMARY</div>
+      <div class="grade-report-summary">
+        <div class="grade-report-summary-card">
+          <small>PERFORMANCE</small>
+          <strong id="gradesSummaryStatus">—</strong>
+        </div>
+        <div class="grade-report-summary-card">
+          <small>STRONGEST SUBJECT</small>
+          <strong id="gradesSummaryStrongest">—</strong>
+        </div>
+        <div class="grade-report-summary-card">
+          <small>NEEDS ATTENTION</small>
+          <strong id="gradesSummaryWeakest">—</strong>
+        </div>
+      </div>
+      <p id="gradesSummarySubjects" style="display:none;margin:0;color:var(--text-muted);"></p>
+    </div>
+
     <div id="gradesTableWrap" style="overflow-x:auto;">
       <p style="color:var(--text-muted);font-size:17px;" id="gradesEmpty">Loading...</p>
     </div>
 
     <div class="btn-row" style="margin-top:18px;">
+      <button type="button" class="pixel-btn btn-outline" onclick="printGradeReport()">PRINT REPORT</button>
       <button class="pixel-btn btn-outline" onclick="closeModal('modalGrades')">CLOSE</button>
     </div>
   </div>
@@ -1544,6 +1633,11 @@
     return { letter, cls };
   }
 
+  function printGradeReport() {
+    if (!document.getElementById('modalGrades').classList.contains('open')) return;
+    window.print();
+  }
+
   async function openGrades(id, name) {
     // Reset
     document.getElementById('gradesStudentName').textContent = name;
@@ -1552,6 +1646,7 @@
     document.getElementById('gradesLetter').textContent     = '—';
     document.getElementById('gradesPercent').textContent    = '—';
     document.getElementById('gradesRatio').textContent      = '— / — questions correct';
+    document.getElementById('gradesSummary').style.display = 'none';
     document.getElementById('modalGrades').classList.add('open');
 
     try {
@@ -1583,6 +1678,23 @@
         document.getElementById('gradesLetter').textContent  = 'N/A';
         document.getElementById('gradesPercent').textContent = 'No scores yet';
         document.getElementById('gradesRatio').textContent   = '';
+      }
+
+      const summary = data.summary;
+      if (summary && summary.submission_count > 0) {
+        document.getElementById('gradesSummaryStatus').textContent =
+          `${summary.status} • ${o.percent}%`;
+
+        const strongest = summary.strongest_subject
+          ? `${summary.strongest_subject} • ${summary.strongest_percent}%`
+          : 'No data';
+        const weakest = summary.weakest_subject
+          ? `${summary.weakest_subject} • ${summary.weakest_percent}%`
+          : 'No data';
+        document.getElementById('gradesSummaryStrongest').textContent = strongest;
+        document.getElementById('gradesSummaryWeakest').textContent =
+          summary.strongest_subject === summary.weakest_subject ? 'None identified' : weakest;
+        document.getElementById('gradesSummary').style.display = 'block';
       }
 
       // Scores table

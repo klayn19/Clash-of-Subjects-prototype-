@@ -1,6 +1,8 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\TeacherController;
 use App\Http\Controllers\AdminTeacherController;
@@ -39,6 +41,9 @@ Route::get('/gameplay', function (\Illuminate\Http\Request $request) {
     return view('gameplay', [
         'unityBuildDirectory' => $isQuizbee ? 'unitygameQuizbee' : 'unitygame',
         'unityBuildName' => $isQuizbee ? 'unitygameQuizbee' : 'unityFinal',
+        'missionPoints' => session('user_role') === 'student' && Schema::hasColumn('users', 'mission_points')
+            ? (int) DB::table('users')->where('id', session('user_id'))->value('mission_points')
+            : 0,
     ]);
 })->name('gameplay');
 
@@ -49,6 +54,9 @@ Route::post('/student/notes/{noteId}/read', [\App\Http\Controllers\StudentContro
     ->name('student.notes.read');
 Route::post('/student/notes/read-all', [\App\Http\Controllers\StudentController::class, 'markAllNotesRead'])
     ->name('student.notes.read-all');
+Route::post('/student/missions/{missionKey}/claim', [\App\Http\Controllers\StudentController::class, 'claimMission'])
+    ->whereIn('missionKey', ['daily_login', 'login_streak', 'play_match', 'win_match', 'win_streak'])
+    ->name('student.missions.claim');
 Route::post('/backend/redeem_quizbee_code.php', [\App\Http\Controllers\StudentController::class, 'redeemQuizBeeCode'])
     ->middleware('throttle:5,1')
     ->name('student.quizbee.redeem');
