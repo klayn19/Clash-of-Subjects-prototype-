@@ -401,6 +401,9 @@
     .question-set-delete { width: 100%; margin-top: 8px; padding: 7px 10px; font-size: 10px; }
     .question-set-type { font-size: 13px; font-weight: 700; }
     .question-set-count { margin-top: 6px; color: var(--gold); font-size: 11px; }
+    .question-set-access-code { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; color: var(--text-muted); font-size: 10px; }
+    .question-set-access-code code { color: var(--gold); font-size: 13px; font-weight: 700; letter-spacing: 0.12em; }
+    .question-set-code-button { margin-top: 7px; padding: 6px 10px; font-size: 9px; }
     .question-review-empty { padding: 18px; color: var(--text-muted); text-align: center; }
     .question-review-details[hidden] { display: none !important; }
     .question-review-card { background: var(--blue-ui); border: 2px solid var(--blue-mid); padding: 16px; margin-bottom: 12px; }
@@ -1882,6 +1885,22 @@
                   <span class="question-review-tag">ARCHIVED</span>
                 @endif
               </button>
+              @if($reviewType === 'exam' && !$submittedQuestion->archived_at)
+                <div class="question-set-access-code" data-exam-access-code>
+                  @if($reviewSet->exam_access_code)
+                    <span>EXAM CODE</span>
+                    <code>{{ $reviewSet->exam_access_code }}</code>
+                  @else
+                    <span class="question-set-code-status">CODE NOT GENERATED</span>
+                    <button type="button" class="pixel-btn pixel-btn-outline question-set-code-button"
+                      data-class-id="{{ $submittedQuestion->class_id }}"
+                      data-subject="{{ strtolower($submittedQuestion->subject) }}"
+                      data-quarter="{{ $submittedQuestion->quarter }}"
+                      data-sequence-number="{{ $submittedQuestion->sequence_number }}"
+                      onclick="showSubmittedExamCode(event, this)">SHOW CODE</button>
+                  @endif
+                </div>
+              @endif
               <button type="button" class="pixel-btn {{ $submittedQuestion->archived_at ? '' : 'pixel-btn-red' }} question-set-delete"
                 onclick="{{ $submittedQuestion->archived_at ? 'restoreSubmittedQuestionSet' : 'archiveSubmittedQuestionSet' }}(event, this)">
                 {{ $submittedQuestion->archived_at ? '↩ RESTORE SET' : 'ARCHIVE SET' }}
@@ -2178,6 +2197,7 @@
             <span class="filter-label">EXAM NUMBER:</span>
             <input class="pixel-input" type="number" id="examNumber" aria-label="Exam number" min="1" step="1" value="1">
           </label>
+          <button type="button" class="pixel-btn pixel-btn-outline" id="examCodeButton" onclick="showExamCode()" {{ $assignedSubject ? '' : 'disabled' }}>SHOW EXAM CODE</button>
           <div class="counter-box">QUESTIONS: <span id="examCount">0</span></div>
         </div>
 
@@ -2581,6 +2601,20 @@
     <div id="scoreModalBody" style="min-height:80px;"></div>
     <div class="btn-row" style="margin-top:18px;">
       <button class="pixel-btn pixel-btn-red" onclick="closeModal('modalStudentScore')">✕ CLOSE</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===== MODAL: EXAM ACCESS CODES ===== -->
+<div class="modal-overlay" id="modalExamCode">
+  <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="examCodeModalTitle">
+    <div class="mc tl"></div><div class="mc tr"></div>
+    <div class="mc bl"></div><div class="mc br"></div>
+    <div class="modal-title" id="examCodeModalTitle">🔐 EXAM ACCESS CODES</div>
+    <p style="color:var(--text-muted);margin:12px 0;">Share the code only with students who should take this exam.</p>
+    <div id="examCodeModalBody" aria-live="polite" style="min-height:60px;"></div>
+    <div class="btn-row" style="margin-top:18px;">
+      <button class="pixel-btn pixel-btn-red" onclick="closeModal('modalExamCode')">✕ CLOSE</button>
     </div>
   </div>
 </div>
@@ -3550,6 +3584,99 @@ function getQuestionSetMetadata(type) {
   return { quarter, sequence_number: sequenceNumber };
 }
 
+async function showExamCode() {
+  const modalBody = document.getElementById('examCodeModalBody');
+  const selectedClasses = getSelectedQuestionClasses('exam');
+  const { quarter, sequence_number } = getQuestionSetMetadata('exam');
+  const subject = document.getElementById('examSubject').value;
+  openModal('modalExamCode');
+  modalBody.replaceChildren();
+
+  if (selectedClasses.length === 0) {
+    modalBody.textContent = 'Select one or more classes to view their exam code.';
+    return;
+  }
+  if (!Number.isInteger(quarter) || quarter < 1 || quarter > 4 || !Number.isInteger(sequence_number) || sequence_number < 1) {
+    modalBody.textContent = 'Choose a valid quarter and exam number first.';
+    return;
+  }
+
+  modalBody.textContent = 'Loading exam codes...';
+  const button = document.getElementById('examCodeButton');
+  button.disabled = true;
+  try {
+    const response = await fetch('/backend/get_exam_codes', {
+      method: 'POST',
+      headers: fetchConfig.headers,
+      body: JSON.stringify({
+        class_ids: selectedClasses.map(selectedClass => selectedClass.id),
+        subject,
+        quarter,
+        sequence_number
+      })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) {
+      throw new Error(data.message || 'Could not load the exam code.');
+    }
+
+    modalBody.replaceChildren();
+    data.codes.forEach(({ class_name, code }) => {
+      const row = document.createElement('div');
+      row.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 0;border-bottom:1px solid var(--blue-mid);';
+      const classLabel = document.createElement('strong');
+      classLabel.textContent = class_name;
+      const codeLabel = document.createElement('code');
+      codeLabel.textContent = code;
+      codeLabel.style.cssText = 'color:var(--gold);font-size:20px;letter-spacing:0.14em;';
+      row.append(classLabel, codeLabel);
+      modalBody.appendChild(row);
+    });
+  } catch (error) {
+    console.error('Exam code retrieval failed:', error);
+    modalBody.textContent = error.message || 'Could not load the exam code. Please try again.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function showSubmittedExamCode(event, button) {
+  event.stopPropagation();
+  const wrapper = button.closest('.question-set-wrapper');
+  const codeContainer = wrapper?.querySelector('[data-exam-access-code]');
+  if (!codeContainer) return;
+
+  button.disabled = true;
+  try {
+    const response = await fetch('/backend/get_exam_codes', {
+      method: 'POST',
+      headers: fetchConfig.headers,
+      body: JSON.stringify({
+        class_ids: [Number(button.dataset.classId)],
+        subject: button.dataset.subject,
+        quarter: Number(button.dataset.quarter),
+        sequence_number: Number(button.dataset.sequenceNumber)
+      })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success || !data.codes?.[0]?.code) {
+      throw new Error(data.message || 'Could not load the exam code.');
+    }
+
+    const label = document.createElement('span');
+    label.textContent = 'EXAM CODE';
+    const code = document.createElement('code');
+    code.textContent = data.codes[0].code;
+    codeContainer.replaceChildren(label, code);
+  } catch (error) {
+    console.error('Exam code retrieval failed:', error);
+    const status = codeContainer.querySelector('.question-set-code-status');
+    if (status) status.textContent = error.message || 'Could not load the exam code.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
 const assessmentTimerRequestIds = { exam: 0, quiz: 0 };
 
 function getAssessmentTimerScope(type) {
@@ -4066,7 +4193,9 @@ function uploadQuestionCsv(type, fileInput) {
       questionDrafts[type].push(...importedQuestions);
       hasImportedCsv[type] = true;
       updateQuestionPreview(type);
-      statusEl.textContent = `✔ ${importedQuestions.length} CSV question(s) added to preview. Click SUBMIT to append all ${questionDrafts[type].length} question(s).`;
+      statusEl.textContent = type === 'exam'
+        ? `✔ ${importedQuestions.length} CSV question(s) added to preview. Click SUBMIT to create a new exam set with its own access code.`
+        : `✔ ${importedQuestions.length} CSV question(s) added to preview. Click SUBMIT to append all ${questionDrafts[type].length} question(s).`;
       statusEl.style.color = 'var(--green)';
     } catch (error) {
       statusEl.textContent = `✕ ${error.message || 'Could not read the CSV file.'}`;
@@ -4188,7 +4317,14 @@ async function submitQuestions(type) {
       throw new Error(data.message || 'Could not save the questions.');
     }
     if (data.success) {
-      statusEl.textContent = `✔ ${data.message || `${data.inserted} question(s) saved!`}` + (data.skipped > 0 ? ` (${data.skipped} skipped)` : '');
+      if (type === 'exam' && Number.isInteger(data.sequence_number)) {
+        document.getElementById('examNumber').value = String(data.sequence_number);
+      }
+      const examCodeSummary = type === 'exam' && Array.isArray(data.exam_codes) && data.exam_codes.length
+        ? ` Access codes: ${data.exam_codes.map(({ class_name, code }) => `${class_name}: ${code}`).join(' | ')}`
+        : '';
+      statusEl.textContent = `✔ ${data.message || `${data.inserted} question(s) saved!`}` +
+        (data.skipped > 0 ? ` (${data.skipped} skipped)` : '') + examCodeSummary;
       statusEl.style.color = 'var(--green)';
       questionDrafts[type].length = 0;
       hasImportedCsv[type] = false;

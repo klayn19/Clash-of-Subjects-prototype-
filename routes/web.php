@@ -91,6 +91,7 @@ Route::post('/backend/restore_question_set.php', [TeacherController::class, 'res
 Route::post('/backend/update_question_tags.php', [TeacherController::class, 'updateQuestionTags']);
 Route::post('/backend/update_submitted_question.php', [TeacherController::class, 'updateSubmittedQuestion']);
 Route::post('/backend/save_questions.php',     [TeacherController::class, 'saveQuestions']);
+Route::post('/backend/get_exam_codes', [TeacherController::class, 'getExamCodes'])->name('teacher.exam-codes');
 Route::get('/backend/get_assessment_timer', [TeacherController::class, 'getAssessmentTimer']);
 Route::post('/backend/save_assessment_timer', [TeacherController::class, 'saveAssessmentTimer']);
 Route::post('/backend/bulk_upload_questions.php', [TeacherController::class, 'bulkUploadQuestions'])
@@ -98,6 +99,19 @@ Route::post('/backend/bulk_upload_questions.php', [TeacherController::class, 'bu
     ->name('teacher.questions.bulk-upload');
 Route::post('/backend/save_student_note.php',  [TeacherController::class, 'saveStudentNote']);
 Route::post('/backend/issue_quizbee_code.php', [TeacherController::class, 'issueQuizBeeCode']);
+Route::get('/backend/game_csrf_token', function () {
+    if (session('user_role') !== 'student' || !session('user_id')) {
+        return response()->json(['success' => false, 'message' => 'Please log in as a student to access an exam.'], 403);
+    }
+
+    return response()->json([
+        'success' => true,
+        'token' => csrf_token(),
+    ]);
+})->middleware('throttle:60,1')->name('gameplay.csrf-token');
+Route::post('/backend/redeem_exam_code', [\App\Http\Controllers\StudentController::class, 'redeemExamCode'])
+    ->middleware('throttle:30,1')
+    ->name('student.exam-code.redeem');
 Route::get('/backend/get_students.php',        [TeacherController::class, 'getStudents']);
 Route::get('/backend/get_student_scores.php',  [TeacherController::class, 'getStudentScores']);
 Route::post('/backend/save_manual_grade.php', [TeacherController::class, 'saveManualGrade']);

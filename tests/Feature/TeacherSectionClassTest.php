@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
 use App\Mail\TeacherWelcome;
@@ -91,6 +92,19 @@ class TeacherSectionClassTest extends TestCase
             $table->unique(['class_id', 'subject', 'type', 'quarter', 'sequence_number']);
         });
 
+        Schema::create('exam_access_codes', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('teacher_id');
+            $table->unsignedBigInteger('class_id');
+            $table->string('subject', 100);
+            $table->unsignedTinyInteger('quarter');
+            $table->unsignedInteger('sequence_number');
+            $table->char('code_hash', 64)->unique();
+            $table->text('code_encrypted');
+            $table->timestamps();
+            $table->unique(['class_id', 'subject', 'quarter', 'sequence_number']);
+        });
+
         Schema::create('quizbee_attempts', function (Blueprint $table) {
             $table->uuid('id')->primary();
             $table->unsignedBigInteger('student_id');
@@ -134,6 +148,7 @@ class TeacherSectionClassTest extends TestCase
         Schema::dropIfExists('quizbee_attempt_questions');
         Schema::dropIfExists('quizbee_attempts');
         Schema::dropIfExists('assessment_question_answers');
+        Schema::dropIfExists('exam_access_codes');
         Schema::dropIfExists('assessment_timer_settings');
         Schema::dropIfExists('questions');
         Schema::dropIfExists('class_students');
@@ -205,6 +220,8 @@ class TeacherSectionClassTest extends TestCase
             ->assertSee('1 student(s)')
             ->assertSee('id="examQuarter"', false)
             ->assertSee('id="examNumber"', false)
+            ->assertSee('id="examCodeButton"', false)
+            ->assertSee('id="modalExamCode"', false)
             ->assertSee('id="quizQuarter"', false)
             ->assertSee('id="quizNumber"', false)
             ->assertSee('id="submissionsTypeFilter"', false)
@@ -458,6 +475,53 @@ class TeacherSectionClassTest extends TestCase
             ->assertDontSee('Curriculum competency')
             ->assertDontSee('My other-subject question')
             ->assertDontSee('Other teacher private question');
+    }
+
+    public function test_teacher_question_review_displays_exam_codes_on_active_exam_cards(): void
+    {
+        $teacherId = $this->createUser('teacher', null, 'exam.code.card@example.test');
+        DB::table('users')->where('id', $teacherId)->update(['subject' => 'english']);
+        $classId = $this->createClass($teacherId, 'Grade 7 - Rizal');
+
+        foreach ([2, 3] as $sequenceNumber) {
+            DB::table('questions')->insert([
+                'class_id' => $classId,
+                'subject' => 'english',
+                'type' => 'exam',
+                'quarter' => 2,
+                'sequence_number' => $sequenceNumber,
+                'question' => 'Exam question ' . $sequenceNumber,
+                'choice_a' => 'A',
+                'choice_b' => 'B',
+                'choice_c' => 'C',
+                'choice_d' => 'D',
+                'answer' => 'A',
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        DB::table('exam_access_codes')->insert([
+            'teacher_id' => $teacherId,
+            'class_id' => $classId,
+            'subject' => 'english',
+            'quarter' => 2,
+            'sequence_number' => 2,
+            'code_hash' => str_repeat('a', 64),
+            'code_encrypted' => Crypt::encryptString('87654321'),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withSession([
+            'user_id' => $teacherId,
+            'user_role' => 'teacher',
+        ])->get('/teacher/dashboard')
+            ->assertOk()
+            ->assertSee('EXAM CODE')
+            ->assertSee('87654321')
+            ->assertSee('data-sequence-number="3"', false)
+            ->assertSee('SHOW CODE');
     }
 
     public function test_teacher_question_review_shows_latest_quizbee_answer_counts_per_student(): void
@@ -854,6 +918,18 @@ class TeacherSectionClassTest extends TestCase
         $this->withSession([
             'user_id' => $studentId,
             'user_role' => 'student',
+        ])->postJson('/api/assessment/record-answer', $payload + ['selected_key' => 'A'])
+            ->assertForbidden();
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+            'exam_access' => [
+                'class_id' => $classId,
+                'subject' => 'math',
+                'quarter' => 1,
+                'sequence_number' => 1,
+            ],
         ])->postJson('/api/assessment/record-answer', $payload + ['selected_key' => ''])
             ->assertOk()
             ->assertJsonPath('first_take_recorded', true);
@@ -861,6 +937,12 @@ class TeacherSectionClassTest extends TestCase
         $this->withSession([
             'user_id' => $studentId,
             'user_role' => 'student',
+            'exam_access' => [
+                'class_id' => $classId,
+                'subject' => 'math',
+                'quarter' => 1,
+                'sequence_number' => 1,
+            ],
         ])->postJson('/api/assessment/record-answer', $payload + ['selected_key' => 'B'])
             ->assertOk()
             ->assertJsonPath('first_take_recorded', false);
@@ -1187,6 +1269,12 @@ class TeacherSectionClassTest extends TestCase
         $this->withSession([
             'user_id' => $studentId,
             'user_role' => 'student',
+            'exam_access' => [
+                'class_id' => $classId,
+                'subject' => 'math',
+                'quarter' => 2,
+                'sequence_number' => 3,
+            ],
         ])->getJson('/api/get_question?class_id=' . $classId . '&subject=math&type=exam&quarter=2&sequence_number=3')
             ->assertOk()
             ->assertJsonPath('time_limit_seconds', 600);

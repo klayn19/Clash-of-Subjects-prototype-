@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use App\Services\QuizbeeHistory;
+use App\Support\ExamAccess;
 
 class ScoreController extends Controller
 {
@@ -184,6 +185,18 @@ class ScoreController extends Controller
         $total     = (int) $validated['total'];
         $quarter   = (int) ($validated['quarter'] ?? 1);
         $sequenceNumber = (int) ($validated['sequence_number'] ?? 1);
+        if (
+            $type === 'exam'
+            && !ExamAccess::allows(
+                session('exam_access'),
+                (int) ($classId ?? 0),
+                $subject,
+                $quarter,
+                $sequenceNumber
+            )
+        ) {
+            return response()->json(['success' => false, 'message' => 'Enter the access code for this exam first.'], 403);
+        }
         $mistakes  = max(0, $total - $correct);
         $percent   = $total > 0 ? round(($correct / $total) * 100, 2) : 0;
 

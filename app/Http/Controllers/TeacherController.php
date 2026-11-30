@@ -3,8 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Support\QuestionAnswer;
+use App\Support\ExamAccess;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
@@ -45,6 +47,106 @@ class TeacherController extends Controller
             ->value('subject')));
 
         return in_array($subject, ['english', 'math', 'science'], true) ? $subject : null;
+    }
+
+    private function ensureExamAccessCode(
+        int $teacherId,
+        int $classId,
+        string $subject,
+        int $quarter,
+        int $sequenceNumber
+    ): string {
+        DB::table('classes')->where('id', $classId)->lockForUpdate()->first();
+
+        $codeRecord = DB::table('exam_access_codes')
+            ->where('class_id', $classId)
+            ->where('subject', $subject)
+            ->where('quarter', $quarter)
+            ->where('sequence_number', $sequenceNumber)
+            ->first();
+
+        if ($codeRecord) {
+            return Crypt::decryptString($codeRecord->code_encrypted);
+        }
+
+        $appKey = (string) config('app.key');
+        if ($appKey === '') {
+            throw new \RuntimeException('Exam code generation requires the application key to be configured.');
+        }
+
+        do {
+            $code = str_pad((string) random_int(0, 99999999), 8, '0', STR_PAD_LEFT);
+            $codeHash = hash_hmac('sha256', 'exam:' . $code, $appKey);
+        } while (DB::table('exam_access_codes')->where('code_hash', $codeHash)->exists());
+
+        DB::table('exam_access_codes')->insert([
+            'teacher_id' => $teacherId,
+            'class_id' => $classId,
+            'subject' => $subject,
+            'quarter' => $quarter,
+            'sequence_number' => $sequenceNumber,
+            'code_hash' => $codeHash,
+            'code_encrypted' => Crypt::encryptString($code),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        return $code;
+    }
+
+    private function allocateExamSequenceNumber(
+        array $classIds,
+        string $subject,
+        int $quarter,
+        int $requestedSequenceNumber
+    ): ?int {
+        DB::table('classes')
+            ->whereIn('id', $classIds)
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get(['id']);
+
+        $usedNumbers = DB::table('questions')
+            ->whereIn('class_id', $classIds)
+            ->whereRaw('LOWER(subject) = ?', [$subject])
+            ->where('type', 'exam')
+            ->where('quarter', $quarter)
+            ->pluck('sequence_number')
+            ->map(static fn ($number) => (int) $number)
+            ->all();
+
+        if (Schema::hasTable('exam_access_codes')) {
+            $usedNumbers = array_merge($usedNumbers, DB::table('exam_access_codes')
+                ->whereIn('class_id', $classIds)
+                ->whereRaw('LOWER(subject) = ?', [$subject])
+                ->where('quarter', $quarter)
+                ->pluck('sequence_number')
+                ->map(static fn ($number) => (int) $number)
+                ->all());
+        }
+
+        if (Schema::hasTable('assessment_timer_settings')) {
+            $usedNumbers = array_merge($usedNumbers, DB::table('assessment_timer_settings')
+                ->whereIn('class_id', $classIds)
+                ->whereRaw('LOWER(subject) = ?', [$subject])
+                ->where('type', 'exam')
+                ->where('quarter', $quarter)
+                ->pluck('sequence_number')
+                ->map(static fn ($number) => (int) $number)
+                ->all());
+        }
+
+        $usedNumbers = array_fill_keys($usedNumbers, true);
+        $sequenceNumber = $requestedSequenceNumber;
+        $maxSequenceNumber = 2147483647;
+        while (isset($usedNumbers[$sequenceNumber])) {
+            if ($sequenceNumber >= $maxSequenceNumber) {
+                return null;
+            }
+            $sequenceNumber++;
+        }
+
+        return $sequenceNumber;
     }
 
     private function normalizeQuestionPrompt(string $question): string
@@ -358,6 +460,43 @@ class TeacherController extends Controller
                 'questions' => $questions,
             ])
             ->values();
+
+        $examAccessCodes = collect();
+        if (Schema::hasTable('exam_access_codes')) {
+            $examAccessCodes = DB::table('exam_access_codes')
+                ->join('classes', 'classes.id', '=', 'exam_access_codes.class_id')
+                ->where('classes.teacher_id', $teacherId)
+                ->where('exam_access_codes.teacher_id', $teacherId)
+                ->whereIn('exam_access_codes.class_id', $teacherClassIds)
+                ->get([
+                    'exam_access_codes.class_id',
+                    'exam_access_codes.subject',
+                    'exam_access_codes.quarter',
+                    'exam_access_codes.sequence_number',
+                    'exam_access_codes.code_encrypted',
+                ])
+                ->keyBy(fn ($code) => implode('|', [
+                    $code->class_id,
+                    strtolower($code->subject),
+                    $code->quarter,
+                    $code->sequence_number,
+                ]))
+                ->map(fn ($code) => Crypt::decryptString($code->code_encrypted));
+        }
+
+        $submittedQuestionSets->each(function ($set) use ($examAccessCodes) {
+            $question = $set->first;
+            $codeKey = implode('|', [
+                $question->class_id,
+                strtolower($question->subject),
+                $question->quarter,
+                $question->sequence_number,
+            ]);
+
+            $set->exam_access_code = $question->type === 'exam' && $question->archived_at === null
+                ? $examAccessCodes->get($codeKey)
+                : null;
+        });
 
         return view('teacher.dashboard', compact('classes', 'teacher', 'submittedQuestionSets', 'assignedSubject'));
     }
@@ -744,7 +883,7 @@ class TeacherController extends Controller
             'subject'              => 'required|string|max:100',
             'type'                 => 'required|in:quiz,exam,assessment,quizbee',
             'quarter'              => 'required|integer|between:1,4',
-            'sequence_number'      => 'required|integer|min:1',
+            'sequence_number'      => 'required|integer|min:1|max:2147483647',
             'append'               => 'sometimes|boolean',
             'confirm_duplicates'   => 'sometimes|boolean',
             'questions'            => 'required|array|min:1',
@@ -779,6 +918,7 @@ class TeacherController extends Controller
         $subject = $assignedSubject;
         $type = $request->input('type') === 'assessment' ? 'quizbee' : $request->input('type');
         $append = $request->boolean('append');
+        $isSeparateExamUpload = $type === 'exam' && $append;
         $duplicateWarnings = $this->findQuestionDuplicateWarnings(
             $classIds,
             $subject,
@@ -786,7 +926,7 @@ class TeacherController extends Controller
             (int) $validated['quarter'],
             (int) $validated['sequence_number'],
             $validated['questions'],
-            $append
+            $append && !$isSeparateExamUpload
         );
         if ($duplicateWarnings['count'] > 0 && !$request->boolean('confirm_duplicates')) {
             return response()->json([
@@ -798,7 +938,41 @@ class TeacherController extends Controller
         }
 
         $now = now();
-        DB::transaction(function () use ($validated, $classIds, $subject, $type, $append, $now) {
+        $sequenceNumber = (int) $validated['sequence_number'];
+        $examCodes = [];
+        $classNames = DB::table('classes')
+            ->whereIn('id', $classIds)
+            ->get(['id', 'name', 'section'])
+            ->keyBy('id');
+        $sequenceUnavailable = false;
+        DB::transaction(function () use (
+            $validated,
+            $classIds,
+            $subject,
+            $type,
+            $append,
+            $isSeparateExamUpload,
+            $now,
+            $teacherId,
+            &$sequenceNumber,
+            &$examCodes,
+            &$sequenceUnavailable,
+            $classNames
+        ) {
+            if ($isSeparateExamUpload) {
+                $allocatedSequenceNumber = $this->allocateExamSequenceNumber(
+                    $classIds,
+                    $subject,
+                    (int) $validated['quarter'],
+                    $sequenceNumber
+                );
+                if ($allocatedSequenceNumber === null) {
+                    $sequenceUnavailable = true;
+                    return;
+                }
+                $sequenceNumber = $allocatedSequenceNumber;
+            }
+
             foreach ($classIds as $classId) {
                 if (!$append) {
                     DB::table('questions')
@@ -806,7 +980,7 @@ class TeacherController extends Controller
                         ->whereRaw('LOWER(subject) = ?', [$subject])
                         ->where('type', $type)
                         ->where('quarter', $validated['quarter'])
-                        ->where('sequence_number', $validated['sequence_number'])
+                        ->where('sequence_number', $sequenceNumber)
                         ->whereNull('archived_at')
                         ->update(['archived_at' => $now, 'updated_at' => $now]);
                 }
@@ -818,7 +992,7 @@ class TeacherController extends Controller
                         'subject'         => $subject,
                         'type'            => $type,
                         'quarter'         => $validated['quarter'],
-                        'sequence_number' => $validated['sequence_number'],
+                        'sequence_number' => $sequenceNumber,
                         'question'        => $question['question'],
                         'choice_a'        => $question['choice_a'],
                         'choice_b'        => $question['choice_b'],
@@ -836,18 +1010,127 @@ class TeacherController extends Controller
 
                 DB::table('questions')->insert($rows);
 
+                if ($type === 'exam') {
+                    $code = $this->ensureExamAccessCode(
+                        (int) $teacherId,
+                        $classId,
+                        $subject,
+                        (int) $validated['quarter'],
+                        $sequenceNumber
+                    );
+                    $class = $classNames->get($classId);
+                    $className = $class->name;
+                    if ($class->section && $class->section !== $class->name) {
+                        $className .= ' - ' . $class->section;
+                    }
+                    $examCodes[] = [
+                        'class_id' => $classId,
+                        'class_name' => $className,
+                        'code' => $code,
+                    ];
+                }
             }
         });
 
+        if ($sequenceUnavailable) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No unused exam number is available. Please choose a lower starting number.',
+            ], 422);
+        }
+
         $inserted = count($validated['questions']) * count($classIds);
+        $message = count($validated['questions']) . ' question(s) ' .
+            ($append ? 'appended' : 'saved') . ' successfully to ' . count($classIds) .
+            (count($classIds) === 1 ? ' class' : ' classes');
+        if ($isSeparateExamUpload) {
+            $message = count($validated['questions']) . ' question(s) uploaded as a new exam set (#' .
+                $sequenceNumber . '). A unique access code was created for each class.';
+        }
+
         return response()->json([
             'success' => true,
             'inserted' => $inserted,
             'skipped' => 0,
-            'message' => count($validated['questions']) . ' question(s) ' .
-                ($append ? 'appended' : 'saved') . ' successfully to ' . count($classIds) .
-                (count($classIds) === 1 ? ' class' : ' classes'),
+            'message' => $message,
+            'sequence_number' => $isSeparateExamUpload ? $sequenceNumber : null,
+            'exam_codes' => $type === 'exam' ? $examCodes : [],
         ]);
+    }
+
+    public function getExamCodes(Request $request)
+    {
+        if (session('user_role') !== 'teacher' || !session('user_id')) {
+            return response()->json(['success' => false, 'message' => 'Please log in as a teacher to view exam codes.'], 403);
+        }
+
+        $validated = $request->validate([
+            'class_ids' => 'required|array|min:1',
+            'class_ids.*' => 'required|integer|distinct|exists:classes,id',
+            'subject' => 'required|string|max:100',
+            'quarter' => 'required|integer|between:1,4',
+            'sequence_number' => 'required|integer|min:1|max:2147483647',
+        ]);
+        $assignedSubject = $this->assignedTeacherSubject();
+        if (!$assignedSubject || strtolower(trim($validated['subject'])) !== $assignedSubject) {
+            return response()->json(['success' => false, 'message' => 'You can only view codes for your assigned subject.'], 403);
+        }
+
+        $classIds = array_values(array_unique(array_map('intval', $validated['class_ids'])));
+        $ownedClassCount = DB::table('classes')
+            ->whereIn('id', $classIds)
+            ->where('teacher_id', session('user_id'))
+            ->count();
+        if ($ownedClassCount !== count($classIds)) {
+            return response()->json(['success' => false, 'message' => 'One or more classes were not found or are not yours.'], 404);
+        }
+
+        $questionCounts = DB::table('questions')
+            ->whereIn('class_id', $classIds)
+            ->whereRaw('LOWER(subject) = ?', [$assignedSubject])
+            ->where('type', 'exam')
+            ->where('quarter', $validated['quarter'])
+            ->where('sequence_number', $validated['sequence_number'])
+            ->whereNull('archived_at')
+            ->select('class_id', DB::raw('COUNT(*) as question_count'))
+            ->groupBy('class_id')
+            ->pluck('question_count', 'class_id');
+        $classesWithoutQuestions = array_diff($classIds, array_map('intval', $questionCounts->keys()->all()));
+        if ($classesWithoutQuestions !== []) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No active exam questions were found for every selected class and exam number.',
+            ], 404);
+        }
+
+        $codes = DB::transaction(function () use ($classIds, $assignedSubject, $validated) {
+            $classes = DB::table('classes')
+                ->whereIn('id', $classIds)
+                ->get(['id', 'name', 'section'])
+                ->keyBy('id');
+
+            return array_map(function (int $classId) use ($assignedSubject, $validated, $classes) {
+                $class = $classes->get($classId);
+                $className = $class->name;
+                if ($class->section && $class->section !== $class->name) {
+                    $className .= ' - ' . $class->section;
+                }
+
+                return [
+                    'class_id' => $classId,
+                    'class_name' => $className,
+                    'code' => $this->ensureExamAccessCode(
+                        (int) session('user_id'),
+                        $classId,
+                        $assignedSubject,
+                        (int) $validated['quarter'],
+                        (int) $validated['sequence_number']
+                    ),
+                ];
+            }, $classIds);
+        });
+
+        return response()->json(['success' => true, 'codes' => $codes]);
     }
 
     public function bulkUploadQuestions(Request $request)
@@ -863,7 +1146,7 @@ class TeacherController extends Controller
             'subject' => 'required|in:english,math,science',
             'type' => 'required|in:quiz,exam,assessment,quizbee',
             'quarter' => 'required|integer|between:1,4',
-            'sequence_number' => 'required|integer|min:1',
+            'sequence_number' => 'required|integer|min:1|max:2147483647',
             'confirm_duplicates' => 'sometimes|boolean',
             'questions_file' => 'required|file|extensions:csv|max:5120',
         ]);
@@ -1015,7 +1298,7 @@ class TeacherController extends Controller
             (int) $validated['quarter'],
             (int) $validated['sequence_number'],
             $questions,
-            true
+            $validated['type'] !== 'exam'
         );
         if ($duplicateWarnings['count'] > 0 && !$request->boolean('confirm_duplicates')) {
             return response()->json([
@@ -1027,14 +1310,46 @@ class TeacherController extends Controller
         }
 
         $now = now();
-        DB::transaction(function () use ($classIds, $validated, $questions, $now) {
+        $teacherId = (int) session('user_id');
+        $sequenceNumber = (int) $validated['sequence_number'];
+        $examCodes = [];
+        $classNames = DB::table('classes')
+            ->whereIn('id', $classIds)
+            ->get(['id', 'name', 'section'])
+            ->keyBy('id');
+        $sequenceUnavailable = false;
+        DB::transaction(function () use (
+            $classIds,
+            $validated,
+            $questions,
+            $now,
+            $teacherId,
+            &$sequenceNumber,
+            &$examCodes,
+            &$sequenceUnavailable,
+            $classNames
+        ) {
+            if ($validated['type'] === 'exam') {
+                $allocatedSequenceNumber = $this->allocateExamSequenceNumber(
+                    $classIds,
+                    $validated['subject'],
+                    (int) $validated['quarter'],
+                    $sequenceNumber
+                );
+                if ($allocatedSequenceNumber === null) {
+                    $sequenceUnavailable = true;
+                    return;
+                }
+                $sequenceNumber = $allocatedSequenceNumber;
+            }
+
             foreach ($classIds as $classId) {
                 $rows = array_map(static fn ($question) => [
                     'class_id' => $classId,
                     'subject' => $validated['subject'],
                     'type' => $validated['type'],
                     'quarter' => $validated['quarter'],
-                    'sequence_number' => $validated['sequence_number'],
+                    'sequence_number' => $sequenceNumber,
                     'question' => $question['question'],
                     'choice_a' => $question['choice_a'],
                     'choice_b' => $question['choice_b'],
@@ -1050,15 +1365,46 @@ class TeacherController extends Controller
                 foreach (array_chunk($rows, 100) as $batch) {
                     DB::table('questions')->insert($batch);
                 }
+
+                if ($validated['type'] === 'exam') {
+                    $code = $this->ensureExamAccessCode(
+                        $teacherId,
+                        $classId,
+                        $validated['subject'],
+                        (int) $validated['quarter'],
+                        $sequenceNumber
+                    );
+                    $class = $classNames->get($classId);
+                    $className = $class->name;
+                    if ($class->section && $class->section !== $class->name) {
+                        $className .= ' - ' . $class->section;
+                    }
+                    $examCodes[] = [
+                        'class_id' => $classId,
+                        'class_name' => $className,
+                        'code' => $code,
+                    ];
+                }
             }
         });
+
+        if ($sequenceUnavailable) {
+            return response()->json([
+                'success' => false,
+                'message' => 'No unused exam number is available. Please choose a lower starting number.',
+            ], 422);
+        }
 
         $inserted = count($questions) * count($classIds);
         return response()->json([
             'success' => true,
             'inserted' => $inserted,
-            'message' => count($questions) . ' question(s) uploaded successfully to ' .
-                count($classIds) . (count($classIds) === 1 ? ' class' : ' classes') . ' and appended.',
+            'message' => count($questions) . ' question(s) uploaded successfully' .
+                ($validated['type'] === 'exam'
+                    ? ' as a new exam set (#' . $sequenceNumber . ') with a unique access code for each class.'
+                    : ' to ' . count($classIds) . (count($classIds) === 1 ? ' class' : ' classes') . ' and appended.'),
+            'sequence_number' => $validated['type'] === 'exam' ? $sequenceNumber : null,
+            'exam_codes' => $validated['type'] === 'exam' ? $examCodes : [],
         ]);
     }
 
@@ -1070,21 +1416,46 @@ class TeacherController extends Controller
         $request->merge([
             'subject' => strtolower(trim((string) $request->input('subject', ''))),
         ]);
+        $isStudent = session('user_role') === 'student' && session('user_id');
+        $isStudentExamRequest = $isStudent && $request->input('type') === 'exam';
         $validated = $request->validate([
-            'class_id' => 'required|integer|min:1',
+            'class_id' => $isStudentExamRequest ? 'nullable|integer|min:1' : 'required|integer|min:1',
             'subject' => 'required|in:english,math,science',
             'type' => 'required|in:quiz,exam,assessment,quizbee',
             'quarter' => 'required|integer|between:1,4',
         ]);
 
-        $classId = (int) $validated['class_id'];
-        $classIds = [$classId];
-        if (session('user_role') === 'student' && session('user_id')) {
+        $classId = isset($validated['class_id']) ? (int) $validated['class_id'] : null;
+        $classIds = $classId !== null ? [$classId] : [];
+        if ($isStudent) {
             $classIds = $this->studentQuestionClassIds($classId);
         }
 
         $type = $validated['type'] === 'assessment' ? 'quizbee' : $validated['type'];
-        $isStudent = session('user_role') === 'student' && session('user_id');
+        $examAccess = session('exam_access');
+        if ($type === 'exam' && session('user_role') !== 'teacher') {
+            if (!$isStudent) {
+                return response()->json(['success' => false, 'message' => 'Please log in as a student to access an exam.'], 403);
+            }
+
+            $accessClassId = (int) (is_array($examAccess) ? ($examAccess['class_id'] ?? 0) : 0);
+            $accessSubject = (string) (is_array($examAccess) ? ($examAccess['subject'] ?? '') : '');
+            $accessQuarter = (int) (is_array($examAccess) ? ($examAccess['quarter'] ?? 0) : 0);
+            $accessSequenceNumber = (int) (is_array($examAccess) ? ($examAccess['sequence_number'] ?? 0) : 0);
+
+            if (is_array($examAccess)) {
+                if (
+                    !ExamAccess::allows($examAccess, $accessClassId, $accessSubject, $accessQuarter, $accessSequenceNumber)
+                    || ($classId !== null && $classId !== $accessClassId)
+                    || strtolower(trim($validated['subject'])) !== strtolower(trim($accessSubject))
+                    || (int) $validated['quarter'] !== $accessQuarter
+                ) {
+                    return response()->json(['success' => false, 'message' => 'Enter the access code for this exam first.'], 403);
+                }
+
+                $classIds = [$accessClassId];
+            }
+        }
         $query = DB::table('questions')
             ->whereNull('archived_at')
             ->whereRaw('LOWER(subject) = ?', [$validated['subject']])
@@ -1103,6 +1474,19 @@ class TeacherController extends Controller
             $query->whereNull('class_id');
         } elseif ($isStudent) {
             $query->whereRaw('1 = 0');
+        }
+        if (
+            $isStudent
+            && $type === 'exam'
+            && ExamAccess::allows(
+                $examAccess,
+                (int) (is_array($examAccess) ? ($examAccess['class_id'] ?? 0) : 0),
+                (string) (is_array($examAccess) ? ($examAccess['subject'] ?? '') : ''),
+                (int) (is_array($examAccess) ? ($examAccess['quarter'] ?? 0) : 0),
+                (int) (is_array($examAccess) ? ($examAccess['sequence_number'] ?? 0) : 0)
+            )
+        ) {
+            $query->where('sequence_number', (int) $examAccess['sequence_number']);
         }
 
         $quizNumbers = $query->distinct()
@@ -1150,6 +1534,7 @@ class TeacherController extends Controller
 
         $subject = strtolower(trim($request->subject));
         $type = $request->input('type', 'quiz');
+        $isTeacher = session('user_role') === 'teacher';
         if ($type === 'assessment') {
             $type = 'quizbee';
         }
@@ -1170,7 +1555,45 @@ class TeacherController extends Controller
             'quiz_number',
             $request->input('sequence_number', $request->input('assessment_number'))
         );
-        $buildQuery = function () use ($request, $classIds, $isStudent, $subject, $isMixed, $type, $sequenceNumber) {
+        $requiresExamCode = $type === 'exam'
+            && (
+                $isStudent
+                || (
+                    !$isTeacher
+                    && ($classIds !== [] || $request->filled('class_id'))
+                )
+            );
+        if ($requiresExamCode) {
+            $examAccess = session('exam_access');
+            $accessClassId = (int) (is_array($examAccess) ? ($examAccess['class_id'] ?? 0) : 0);
+            $accessSubject = (string) (is_array($examAccess) ? ($examAccess['subject'] ?? '') : '');
+            $accessQuarter = (int) (is_array($examAccess) ? ($examAccess['quarter'] ?? 0) : 0);
+            $accessSequenceNumber = (int) (is_array($examAccess) ? ($examAccess['sequence_number'] ?? 0) : 0);
+
+            if (
+                !ExamAccess::allows($examAccess, $accessClassId, $accessSubject, $accessQuarter, $accessSequenceNumber)
+                || ($request->filled('class_id') && (int) $request->input('class_id') !== $accessClassId)
+                || $subject !== strtolower(trim($accessSubject))
+                || ($request->filled('quarter') && (int) $request->input('quarter') !== $accessQuarter)
+                || ($sequenceNumber !== null && $sequenceNumber !== '' && (int) $sequenceNumber !== $accessSequenceNumber)
+            ) {
+                return response()->json([
+                    'completed' => true,
+                    'cycle_finished' => true,
+                    'error' => 'Enter the access code for this exam first.',
+                ], 403);
+            }
+
+            $classIds = [$accessClassId];
+            $subject = strtolower(trim($accessSubject));
+            $sequenceNumber = $accessSequenceNumber;
+            $request->merge([
+                'class_id' => $accessClassId,
+                'quarter' => $accessQuarter,
+                'sequence_number' => $accessSequenceNumber,
+            ]);
+        }
+        $buildQuery = function () use ($request, $classIds, $isStudent, $isTeacher, $subject, $isMixed, $type, $sequenceNumber) {
             $q = DB::table('questions')->whereNull('archived_at');
             if ($isStudent || $classIds !== []) {
                 $q->where(function ($classQuery) use ($classIds, $isStudent, $type) {
@@ -1185,6 +1608,9 @@ class TeacherController extends Controller
                         $classQuery->whereRaw('1 = 0');
                     }
                 });
+            }
+            if ($type === 'exam' && !$isStudent && !$isTeacher && !$request->filled('class_id')) {
+                $q->whereNull('class_id');
             }
             if ($isMixed) {
                 $q->whereIn(DB::raw('LOWER(subject)'), ['english', 'math', 'science']);

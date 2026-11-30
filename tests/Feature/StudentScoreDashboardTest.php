@@ -156,6 +156,12 @@ class StudentScoreDashboardTest extends TestCase
             'user_id' => $studentId,
             'user_role' => 'student',
             'user_name' => 'Student One',
+            'exam_access' => [
+                'class_id' => 1,
+                'subject' => 'science',
+                'quarter' => 2,
+                'sequence_number' => 1,
+            ],
         ])->postJson('/api/save_score', [
             'subject' => 'math',
             'type' => 'quiz',
@@ -174,6 +180,7 @@ class StudentScoreDashboardTest extends TestCase
 
         $this->postJson('/api/save_score', [
             'student_id' => $anotherStudentId,
+            'class_id' => 1,
             'subject' => 'science',
             'type' => 'exam',
             'quarter' => 2,
@@ -238,6 +245,33 @@ class StudentScoreDashboardTest extends TestCase
             ->assertDontSee('70%');
     }
 
+    public function test_exam_scores_cannot_be_submitted_without_redeeming_an_exam_code(): void
+    {
+        $studentId = DB::table('users')->insertGetId([
+            'first_name' => 'Locked',
+            'last_name' => 'Student',
+            'email' => 'locked.exam@example.test',
+            'role' => 'student',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->postJson('/api/save_score', [
+            'class_id' => 1,
+            'subject' => 'math',
+            'type' => 'exam',
+            'quarter' => 1,
+            'sequence_number' => 1,
+            'correct' => 8,
+            'total' => 10,
+        ])->assertForbidden();
+
+        $this->assertDatabaseCount('student_scores', 0);
+    }
+
     public function test_student_account_menu_displays_the_logged_in_students_section_and_lrn(): void
     {
         $studentId = DB::table('users')->insertGetId([
@@ -257,6 +291,8 @@ class StudentScoreDashboardTest extends TestCase
             'user_name' => 'Profile Student',
         ])->get('/student/dashboard')
             ->assertOk()
+            ->assertSee('id="examAccessDialog"', false)
+            ->assertSee('ENTER EXAM CODE')
             ->assertSee('>Section</span>', false)
             ->assertSee('>Grade 7 - Rizal</strong>', false)
             ->assertSee('>LRN</span>', false)
@@ -654,13 +690,88 @@ class StudentScoreDashboardTest extends TestCase
         ])->get('/student/dashboard')
             ->assertOk()
             ->assertSee('Your match history')
-            ->assertSee('LAST 2 MATCHES')
+            ->assertSee('2 TOTAL MATCHES')
             ->assertSee('VICTORY')
             ->assertSee('DEFEAT')
             ->assertSee('MATCH 02')
             ->assertSee('MATCH 01')
             ->assertSeeInOrder(['GAME MODES', 'MULTIPLAYER REWARD', 'MY GRADES'])
             ->assertDontSee('SUBJECT PERSONAL BESTS');
+    }
+
+    public function test_dashboard_displays_multiplayer_match_dates_in_philippine_time(): void
+    {
+        $studentId = DB::table('users')->insertGetId([
+            'first_name' => 'Timezone',
+            'last_name' => 'Student',
+            'email' => 'timezone@example.test',
+            'role' => 'student',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('multiplayer_match_history')->insert([
+            'student_id' => $studentId,
+            'result' => 'win',
+            'created_at' => '2026-11-27 16:00:00',
+            'updated_at' => '2026-11-27 16:00:00',
+        ]);
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->get('/student/dashboard')
+            ->assertOk()
+            ->assertSee('Nov 28, 2026')
+            ->assertSee('12:00 AM')
+            ->assertSee('2026-11-28T00:00:00+08:00');
+    }
+
+    public function test_dashboard_paginates_multiplayer_history_five_matches_at_a_time(): void
+    {
+        $studentId = DB::table('users')->insertGetId([
+            'first_name' => 'Paged',
+            'last_name' => 'Student',
+            'email' => 'paged@example.test',
+            'role' => 'student',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        foreach (range(1, 7) as $match) {
+            DB::table('multiplayer_match_history')->insert([
+                'student_id' => $studentId,
+                'result' => $match % 2 === 0 ? 'win' : 'loss',
+                'created_at' => now()->subMinutes($match),
+                'updated_at' => now()->subMinutes($match),
+            ]);
+        }
+
+        $pageOne = $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->get('/student/dashboard')
+            ->assertOk();
+        $pageOne
+            ->assertSee('Showing 1–5 of 7 matches')
+            ->assertSee('Page 1 of 2')
+            ->assertSee('MATCH 07')
+            ->assertSee('MATCH 03')
+            ->assertDontSee('MATCH 02')
+            ->assertSee('matches_page=2');
+        $this->assertSame(5, substr_count($pageOne->getContent(), '<li class="multiplayer-history-entry '));
+
+        $pageTwo = $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+        ])->get('/student/dashboard?matches_page=2')
+            ->assertOk();
+        $pageTwo
+            ->assertSee('Showing 6–7 of 7 matches')
+            ->assertSee('Page 2 of 2')
+            ->assertSee('MATCH 02')
+            ->assertSee('MATCH 01')
+            ->assertDontSee('MATCH 03')
+            ->assertSee('matches_page=1');
+        $this->assertSame(2, substr_count($pageTwo->getContent(), '<li class="multiplayer-history-entry '));
     }
 
     public function test_dashboard_explains_when_trophy_points_have_no_match_details(): void

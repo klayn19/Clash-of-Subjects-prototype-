@@ -70,7 +70,7 @@ class GeneralKnowledgeQuarterTest extends TestCase
         parent::tearDown();
     }
 
-    public function test_gk_arena_returns_up_to_20_quiz_and_exam_questions_for_the_subject(): void
+    public function test_gk_arena_returns_up_to_20_shared_quiz_and_exam_questions_for_the_subject(): void
     {
         $firstQuestionId = $this->createQuestion('math', 1);
         $otherSectionId = $this->createQuestion('math', 2, null, 'exam', 42);
@@ -89,9 +89,10 @@ class GeneralKnowledgeQuarterTest extends TestCase
             ->assertJsonMissing(['id' => $otherSubjectId]);
 
         $returnedIds = collect($response->json('questions'))->pluck('id')->all();
-        $allowedIds = array_merge([$firstQuestionId, $otherSectionId, $thirdQuarterId], $moreQuestionIds);
+        $allowedIds = array_merge([$firstQuestionId, $thirdQuarterId], $moreQuestionIds);
         $this->assertCount(20, $returnedIds);
         $this->assertEmpty(array_diff($returnedIds, $allowedIds));
+        $this->assertNotContains($otherSectionId, $returnedIds);
     }
 
     public function test_difficulty_uses_first_take_correct_rate_and_keeps_unrated_questions_available(): void
@@ -135,7 +136,7 @@ class GeneralKnowledgeQuarterTest extends TestCase
             ->assertJsonMissing(['id' => $mediumId]);
     }
 
-    public function test_student_gets_quiz_and_exam_questions_from_all_sections_and_quarters(): void
+    public function test_student_gets_quiz_questions_from_all_sections_but_not_class_exams_without_a_code(): void
     {
         $studentId = DB::table('users')->insertGetId([
             'role' => 'student',
@@ -159,15 +160,54 @@ class GeneralKnowledgeQuarterTest extends TestCase
         $response = $this->withSession(['user_id' => $studentId, 'user_role' => 'student'])
             ->getJson('/api/general-knowledge/questions?subject=math&quarter=3')
             ->assertOk()
-            ->assertJsonCount(6, 'questions');
+            ->assertJsonCount(2, 'questions');
 
         $returnedIds = collect($response->json('questions'))->pluck('id')->all();
         $this->assertContains($sharedQuizId, $returnedIds);
         $this->assertContains($sectionQuizId, $returnedIds);
-        $this->assertContains($sectionExamId, $returnedIds);
-        $this->assertContains($membershipExamId, $returnedIds);
-        $this->assertContains($otherSectionId, $returnedIds);
-        $this->assertContains($otherQuarterId, $returnedIds);
+        $this->assertNotContains($sectionExamId, $returnedIds);
+        $this->assertNotContains($membershipExamId, $returnedIds);
+        $this->assertNotContains($otherSectionId, $returnedIds);
+        $this->assertNotContains($otherQuarterId, $returnedIds);
+    }
+
+    public function test_exam_code_limits_gk_and_multiplayer_exam_questions_to_the_matching_set(): void
+    {
+        $studentId = DB::table('users')->insertGetId([
+            'role' => 'student',
+            'section' => 'Grade 7',
+        ]);
+        $classId = DB::table('classes')->insertGetId(['section' => 'Grade 7']);
+        $otherClassId = DB::table('classes')->insertGetId(['section' => 'Grade 8']);
+        $matchingId = $this->createQuestion('math', 3, null, 'exam', $classId, 2);
+        $wrongSequenceId = $this->createQuestion('math', 3, null, 'exam', $classId, 3);
+        $wrongSubjectId = $this->createQuestion('science', 3, null, 'exam', $classId, 2);
+        $wrongClassId = $this->createQuestion('math', 3, null, 'exam', $otherClassId, 2);
+        $session = [
+            'user_id' => $studentId,
+            'user_role' => 'student',
+            'exam_access' => [
+                'class_id' => $classId,
+                'subject' => 'math',
+                'quarter' => 3,
+                'sequence_number' => 2,
+            ],
+        ];
+
+        $response = $this->withSession($session)
+            ->getJson('/api/general-knowledge/questions?subject=math')
+            ->assertOk()
+            ->assertJsonCount(1, 'questions')
+            ->assertJsonFragment(['id' => $matchingId]);
+
+        $this->assertNotContains($wrongSequenceId, collect($response->json('questions'))->pluck('id')->all());
+        $this->assertNotContains($wrongSubjectId, collect($response->json('questions'))->pluck('id')->all());
+        $this->assertNotContains($wrongClassId, collect($response->json('questions'))->pluck('id')->all());
+
+        $this->withSession($session)
+            ->getJson('/api/generate_ai_question')
+            ->assertOk()
+            ->assertJsonPath('id', $matchingId);
     }
 
     public function test_gk_arena_question_lookup_accepts_capitalized_quiz_and_exam_types(): void
@@ -315,8 +355,9 @@ class GeneralKnowledgeQuarterTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonMissing(['id' => $otherQuestionId]);
 
-        $this->assertContains($response->json('id'), [$ownedQuestionId, $sharedQuestionId]);
+        $this->assertSame($sharedQuestionId, $response->json('id'));
         $this->assertDatabaseHas('questions', ['id' => $ownedQuestionId]);
+        $this->assertNotSame($ownedQuestionId, $response->json('id'));
         $this->assertDatabaseHas('questions', ['id' => $sharedQuestionId]);
     }
 
@@ -391,14 +432,15 @@ class GeneralKnowledgeQuarterTest extends TestCase
         int $quarter,
         ?string $difficulty = null,
         string $type = 'quiz',
-        ?int $classId = null
+        ?int $classId = null,
+        int $sequenceNumber = 1
     ): int
     {
         return DB::table('questions')->insertGetId([
             'class_id' => $classId,
             'subject' => $subject,
             'quarter' => $quarter,
-            'sequence_number' => 1,
+            'sequence_number' => $sequenceNumber,
             'type' => $type,
             'difficulty' => $difficulty,
             'question' => 'Sample question',

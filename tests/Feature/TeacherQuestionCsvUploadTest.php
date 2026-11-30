@@ -60,6 +60,19 @@ class TeacherQuestionCsvUploadTest extends TestCase
             $table->timestamps();
         });
 
+        Schema::create('exam_access_codes', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('teacher_id');
+            $table->unsignedBigInteger('class_id');
+            $table->string('subject', 100);
+            $table->unsignedTinyInteger('quarter');
+            $table->unsignedInteger('sequence_number');
+            $table->char('code_hash', 64)->unique();
+            $table->text('code_encrypted');
+            $table->timestamps();
+            $table->unique(['class_id', 'subject', 'quarter', 'sequence_number']);
+        });
+
         Schema::create('assessment_timer_settings', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('class_id');
@@ -76,6 +89,7 @@ class TeacherQuestionCsvUploadTest extends TestCase
     protected function tearDown(): void
     {
         Schema::dropIfExists('assessment_timer_settings');
+        Schema::dropIfExists('exam_access_codes');
         Schema::dropIfExists('questions');
         Schema::dropIfExists('class_students');
         Schema::dropIfExists('classes');
@@ -163,6 +177,102 @@ class TeacherQuestionCsvUploadTest extends TestCase
 
         $this->assertDatabaseHas('questions', ['class_id' => $firstClassId, 'question' => 'Shared CSV question?']);
         $this->assertDatabaseHas('questions', ['class_id' => $secondClassId, 'question' => 'Shared CSV question?']);
+    }
+
+    public function test_each_csv_exam_upload_gets_a_new_exam_number_and_access_code(): void
+    {
+        [$teacherId, $classId] = $this->createTeacherClass();
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/save_questions.php', [
+                'class_id' => $classId,
+                'subject' => 'math',
+                'type' => 'exam',
+                'quarter' => 2,
+                'sequence_number' => 1,
+                'questions' => [[
+                    'question' => 'First exam question?',
+                    'choice_a' => 'A',
+                    'choice_b' => 'B',
+                    'choice_c' => 'C',
+                    'choice_d' => 'D',
+                    'answer' => 'A',
+                ]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('sequence_number', null);
+
+        $response = $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/save_questions.php', [
+                'class_id' => $classId,
+                'subject' => 'math',
+                'type' => 'exam',
+                'quarter' => 2,
+                'sequence_number' => 1,
+                'append' => true,
+                'questions' => [[
+                    'question' => 'Second exam question?',
+                    'choice_a' => 'A',
+                    'choice_b' => 'B',
+                    'choice_c' => 'C',
+                    'choice_d' => 'D',
+                    'answer' => 'A',
+                ]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('sequence_number', 2)
+            ->assertJsonPath('success', true);
+
+        $this->assertDatabaseHas('questions', [
+            'class_id' => $classId,
+            'question' => 'First exam question?',
+            'sequence_number' => 1,
+        ]);
+        $this->assertDatabaseHas('questions', [
+            'class_id' => $classId,
+            'question' => 'Second exam question?',
+            'sequence_number' => 2,
+        ]);
+
+        $firstCode = $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/get_exam_codes', [
+                'class_ids' => [$classId],
+                'subject' => 'math',
+                'quarter' => 2,
+                'sequence_number' => 1,
+            ])
+            ->assertOk()
+            ->json('codes.0.code');
+        $secondCode = $response->json('exam_codes.0.code');
+
+        $bulkResponse = $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->post('/backend/bulk_upload_questions.php', [
+                'class_id' => $classId,
+                'subject' => 'math',
+                'type' => 'exam',
+                'quarter' => 2,
+                'sequence_number' => 1,
+                'questions_file' => UploadedFile::fake()->createWithContent(
+                    'exam.csv',
+                    "question,choice_a,choice_b,choice_c,choice_d,answer\nThird exam question?,A,B,C,D,A\n"
+                ),
+            ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('sequence_number', 3);
+        $thirdCode = $bulkResponse->json('exam_codes.0.code');
+
+        $this->assertMatchesRegularExpression('/^\d{8}$/', $firstCode);
+        $this->assertMatchesRegularExpression('/^\d{8}$/', $secondCode);
+        $this->assertMatchesRegularExpression('/^\d{8}$/', $thirdCode);
+        $this->assertNotSame($firstCode, $secondCode);
+        $this->assertNotSame($secondCode, $thirdCode);
+        $this->assertDatabaseHas('questions', [
+            'class_id' => $classId,
+            'question' => 'Third exam question?',
+            'sequence_number' => 3,
+        ]);
+        $this->assertDatabaseCount('exam_access_codes', 3);
     }
 
     public function test_csv_import_warns_about_exact_and_near_duplicates_and_saves_curriculum_tags_after_confirmation(): void
@@ -397,7 +507,16 @@ class TeacherQuestionCsvUploadTest extends TestCase
             ['subject' => 'english', 'type' => 'exam', 'quarter' => 1]
         ));
 
-        $this->withSession(['user_id' => $studentId, 'user_role' => 'student'])
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+            'exam_access' => [
+                'class_id' => $secondClassId,
+                'subject' => 'english',
+                'quarter' => 1,
+                'sequence_number' => 1,
+            ],
+        ])
             ->get('/api/get_question?subject=english&type=exam&quarter=1')
             ->assertOk()
             ->assertJsonPath('question', 'Which sentence is an exam question?');
@@ -617,7 +736,16 @@ class TeacherQuestionCsvUploadTest extends TestCase
             ->assertOk()
             ->assertJsonPath('question', 'Grade 7 math quiz question');
 
-        $this->getJson('/api/get_question?class_id=' . $otherSectionClassId . '&subject=science&type=exam&quarter=1')
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+            'exam_access' => [
+                'class_id' => $studentSectionClassId,
+                'subject' => 'science',
+                'quarter' => 1,
+                'sequence_number' => 1,
+            ],
+        ])->getJson('/api/get_question?class_id=' . $studentSectionClassId . '&subject=science&type=exam&quarter=1')
             ->assertOk()
             ->assertJsonPath('question', 'Grade 7 science exam question');
 
@@ -644,7 +772,16 @@ class TeacherQuestionCsvUploadTest extends TestCase
             ['subject' => 'english', 'type' => 'exam', 'quarter' => 1]
         ));
 
-        $this->withSession(['user_id' => $studentId, 'user_role' => 'student'])
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+            'exam_access' => [
+                'class_id' => $classId,
+                'subject' => 'english',
+                'quarter' => 1,
+                'sequence_number' => 1,
+            ],
+        ])
             ->get('/api/get_question?subject=english&type=exam&quarter=1')
             ->assertOk()
             ->assertJsonPath('question', 'Which exam question belongs to this section?');
@@ -866,6 +1003,131 @@ class TeacherQuestionCsvUploadTest extends TestCase
             'quarter' => 4,
             'sequence_number' => 3,
         ]);
+        $this->assertDatabaseCount('exam_access_codes', 2);
+    }
+
+    public function test_exam_code_is_created_for_the_set_and_redeeming_it_unlocks_only_that_exam(): void
+    {
+        [$teacherId, $classId] = $this->createTeacherClass();
+        $studentId = DB::table('users')->insertGetId([
+            'first_name' => 'Test',
+            'last_name' => 'Student',
+            'email' => 'exam-code-student@example.test',
+            'password' => 'unused',
+            'role' => 'student',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        DB::table('class_students')->insert([
+            'class_id' => $classId,
+            'student_id' => $studentId,
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/save_questions.php', [
+                'class_id' => $classId,
+                'subject' => 'math',
+                'type' => 'exam',
+                'quarter' => 2,
+                'sequence_number' => 3,
+                'questions' => [[
+                    'question' => 'Which choice is correct?',
+                    'choice_a' => 'A',
+                    'choice_b' => 'B',
+                    'choice_c' => 'C',
+                    'choice_d' => 'D',
+                    'answer' => 'A',
+                ]],
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+
+        $this->withSession(['user_role' => 'guest'])
+            ->getJson('/api/get_question?class_id=' . $classId . '&subject=math&type=exam&quarter=2&sequence_number=3')
+            ->assertForbidden();
+        $this->getJson('/api/get_question?subject=math&type=exam&quarter=2&sequence_number=3')
+            ->assertOk()
+            ->assertJsonPath('completed', true);
+
+        $this->withSession(['user_id' => $studentId, 'user_role' => 'student'])
+            ->getJson('/api/get_question?class_id=' . $classId . '&subject=math&type=exam&quarter=2&sequence_number=3')
+            ->assertForbidden();
+
+        $codeResponse = $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/get_exam_codes', [
+                'class_ids' => [$classId],
+                'subject' => 'math',
+                'quarter' => 2,
+                'sequence_number' => 3,
+            ])
+            ->assertOk()
+            ->assertJsonPath('success', true);
+        $code = $codeResponse->json('codes.0.code');
+        $this->assertMatchesRegularExpression('/^\d{8}$/', $code);
+
+        $this->withSession(['user_id' => $teacherId, 'user_role' => 'teacher'])
+            ->postJson('/backend/get_exam_codes', [
+                'class_ids' => [$classId],
+                'subject' => 'math',
+                'quarter' => 2,
+                'sequence_number' => 3,
+            ])
+            ->assertOk()
+            ->assertJsonPath('codes.0.code', $code);
+
+        $this->withSession(['user_id' => $studentId, 'user_role' => 'student'])
+            ->getJson('/backend/get_quiz_numbers.php?class_id=' . $classId . '&subject=math&type=exam&quarter=2')
+            ->assertOk()
+            ->assertExactJson(['quiz_numbers' => [3]]);
+
+        $this->getJson('/backend/get_quiz_numbers.php?subject=math&type=exam&quarter=2')
+            ->assertOk()
+            ->assertExactJson(['quiz_numbers' => [3]]);
+
+        $this->withSession(['user_id' => $studentId, 'user_role' => 'student'])
+            ->getJson('/backend/game_csrf_token')
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonStructure(['token']);
+
+        $this->postJson('/backend/redeem_exam_code', [
+            'code' => $code,
+            'subject' => 'math',
+            'quarter' => 1,
+        ])->assertUnprocessable();
+        $this->postJson('/backend/redeem_exam_code', [
+            'code' => $code,
+            'subject' => 'math',
+            'quarter' => 2,
+            'sequence_number' => 4,
+        ])->assertUnprocessable();
+        $this->getJson('/backend/get_quiz_numbers.php?class_id=' . $classId . '&subject=math&type=exam&quarter=2')
+            ->assertOk()
+            ->assertExactJson(['quiz_numbers' => [3]]);
+
+        $this->postJson('/backend/redeem_exam_code', [
+            'code' => $code,
+            'subject' => 'math',
+            'quarter' => 2,
+            'sequence_number' => 3,
+        ])
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('exam.class_id', $classId)
+            ->assertJsonPath('exam.subject', 'math')
+            ->assertJsonPath('exam.quarter', 2)
+            ->assertJsonPath('exam.sequence_number', 3);
+
+        $this->getJson('/backend/get_quiz_numbers.php?class_id=' . $classId . '&subject=math&type=exam&quarter=2')
+            ->assertOk()
+            ->assertExactJson(['quiz_numbers' => [3]]);
+        $this->getJson('/api/get_question?class_id=' . $classId . '&subject=math&type=exam&quarter=2&sequence_number=3')
+            ->assertOk()
+            ->assertJsonPath('question', 'Which choice is correct?');
+        $this->getJson('/api/get_question?class_id=' . $classId . '&subject=math&type=exam&quarter=2&sequence_number=4')
+            ->assertForbidden();
     }
 
     public function test_save_questions_rejects_all_classes_if_any_selected_class_is_not_owned(): void

@@ -1876,6 +1876,9 @@
               <i class="fas fa-gamepad" aria-hidden="true"></i>
             </a>
           </div>
+          <div style="display:flex;justify-content:center;margin-top:14px;">
+            <button type="button" class="quizbee-submit" onclick="enterExamAccess()">ENTER EXAM CODE</button>
+          </div>
         </div>
 
         @php
@@ -1926,7 +1929,7 @@
                 <h3 class="multiplayer-history-title">Your match history</h3>
                 <p class="multiplayer-history-description">Your latest multiplayer results, newest first.</p>
               </div>
-              <span class="multiplayer-history-window">LAST {{ $recentMatchCount ?: 10 }} MATCHES</span>
+              <span class="multiplayer-history-window">{{ $multiplayerHistory->total() }} TOTAL MATCHES</span>
             </div>
             @if($recentMatchCount > 0)
               <div class="multiplayer-history-stats" aria-label="Summary of your recent matches">
@@ -1952,11 +1955,12 @@
                   </span>
                 </div>
               </div>
-              <ol class="multiplayer-history-list" aria-label="Last {{ $recentMatchCount }} multiplayer matches">
+              <ol class="multiplayer-history-list" aria-label="Matches {{ $multiplayerHistory->firstItem() }} through {{ $multiplayerHistory->lastItem() }} of {{ $multiplayerHistory->total() }}">
                 @foreach($multiplayerHistory as $match)
                   @php
-                    $matchDate = \Carbon\Carbon::parse($match->created_at);
+                    $matchDate = \Carbon\Carbon::parse($match->created_at, 'UTC')->setTimezone('Asia/Manila');
                     $isMatchWin = $match->result === 'win';
+                    $matchNumber = $multiplayerHistory->total() - $multiplayerHistory->firstItem() + 1 - $loop->index;
                   @endphp
                   <li class="multiplayer-history-entry {{ $isMatchWin ? 'is-win' : 'is-loss' }}">
                     <span class="multiplayer-history-icon" aria-hidden="true">
@@ -1965,7 +1969,7 @@
                     <span class="multiplayer-history-copy">
                       <span class="multiplayer-history-result-line">
                         <span class="multiplayer-history-result">{{ $isMatchWin ? 'VICTORY' : 'DEFEAT' }}</span>
-                        <span class="multiplayer-history-number">MATCH {{ str_pad((string) ($recentMatchCount - $loop->index), 2, '0', STR_PAD_LEFT) }}</span>
+                        <span class="multiplayer-history-number">MATCH {{ str_pad((string) $matchNumber, 2, '0', STR_PAD_LEFT) }}</span>
                       </span>
                       <span class="multiplayer-history-detail">{{ $isMatchWin ? 'You won this match' : 'You lost this match' }}</span>
                     </span>
@@ -1976,6 +1980,24 @@
                   </li>
                 @endforeach
               </ol>
+              @if($multiplayerHistory->hasPages())
+                <nav class="student-pagination" aria-label="Match history pagination">
+                  <span>Showing {{ $multiplayerHistory->firstItem() }}–{{ $multiplayerHistory->lastItem() }} of {{ $multiplayerHistory->total() }} matches</span>
+                  <div class="student-pagination-controls">
+                    @if($multiplayerHistory->onFirstPage())
+                      <span class="pagination-link is-disabled" aria-disabled="true">Previous</span>
+                    @else
+                      <a class="pagination-link" href="{{ $multiplayerHistory->previousPageUrl() }}">Previous</a>
+                    @endif
+                    <span>Page {{ $multiplayerHistory->currentPage() }} of {{ $multiplayerHistory->lastPage() }}</span>
+                    @if($multiplayerHistory->hasMorePages())
+                      <a class="pagination-link" href="{{ $multiplayerHistory->nextPageUrl() }}">Next</a>
+                    @else
+                      <span class="pagination-link is-disabled" aria-disabled="true">Next</span>
+                    @endif
+                  </div>
+                </nav>
+              @endif
             @else
               <div class="multiplayer-history-empty">
                 <span class="multiplayer-history-empty-icon"><i class="fas fa-flag-checkered" aria-hidden="true"></i></span>
@@ -2291,11 +2313,36 @@
   </form>
 </dialog>
 
+<dialog class="quizbee-dialog" id="examAccessDialog" aria-labelledby="examAccessDialogTitle" aria-describedby="examAccessDialogDescription">
+  <form class="quizbee-dialog-content" id="examAccessForm" data-redeem-url="{{ route('student.exam-code.redeem') }}">
+    <h2 class="quizbee-dialog-title" id="examAccessDialogTitle">ENTER EXAM CODE</h2>
+    <p class="quizbee-dialog-description" id="examAccessDialogDescription">Enter the 8-digit code from your teacher. It unlocks only the matching exam.</p>
+    <label for="examAccessCode" class="sr-only">8-digit exam code</label>
+    <input
+      class="quizbee-code-input"
+      id="examAccessCode"
+      name="code"
+      type="text"
+      inputmode="numeric"
+      autocomplete="one-time-code"
+      pattern="[0-9]{8}"
+      maxlength="8"
+      required
+      aria-describedby="examAccessCodeError"
+    >
+    <p class="quizbee-error" id="examAccessCodeError" role="alert" aria-live="polite"></p>
+    <div class="quizbee-dialog-actions">
+      <button type="button" class="quizbee-cancel" onclick="closeExamAccessDialog()">CANCEL</button>
+      <button type="submit" class="quizbee-submit" id="examAccessSubmit">START EXAM</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog class="manual-dialog" id="systemManual" aria-labelledby="studentManualTitle" aria-describedby="studentManualDescription">
   <h2 id="studentManualTitle">STUDENT SYSTEM MANUAL</h2>
   <p id="studentManualDescription">Use the dashboard menu and game cards to access these features.</p>
   <ul>
-    <li><strong>Game &amp; Grades:</strong> Open GK Arena, enter a teacher-issued QuizBee code, or start Gameplay. Use the subject and type filters to review recorded grades.</li>
+    <li><strong>Game &amp; Grades:</strong> Open GK Arena, enter a teacher-issued QuizBee or Exam code, or start Gameplay. An exam code unlocks only its matching exam. Use the subject and type filters to review recorded grades.</li>
     <li><strong>QuizBee History:</strong> Review completed QuizBee attempts and their question-and-answer details.</li>
     <li><strong>Leaderboard:</strong> Choose your section and subject, then load the leaderboard to compare scores.</li>
     <li><strong>Teacher Notes:</strong> Read teacher messages, mark messages as read, or use the notification bell to see recent notes.</li>
@@ -2311,6 +2358,12 @@ const quizbeeCodeForm = document.getElementById('quizbeeCodeForm');
 const quizbeeCodeError = document.getElementById('quizbeeCodeError');
 const quizbeeSubmit = document.getElementById('quizbeeSubmit');
 let quizbeeTrigger = null;
+const examAccessDialog = document.getElementById('examAccessDialog');
+const examAccessCodeInput = document.getElementById('examAccessCode');
+const examAccessForm = document.getElementById('examAccessForm');
+const examAccessCodeError = document.getElementById('examAccessCodeError');
+const examAccessSubmit = document.getElementById('examAccessSubmit');
+let examAccessTrigger = null;
 
 function enterQuizBee() {
   quizbeeTrigger = document.activeElement;
@@ -2324,11 +2377,29 @@ function closeQuizBeeDialog() {
   if (quizbeeDialog.open) quizbeeDialog.close();
 }
 
+function enterExamAccess() {
+  examAccessTrigger = document.activeElement;
+  examAccessForm.reset();
+  examAccessCodeError.textContent = '';
+  examAccessDialog.showModal();
+  examAccessCodeInput.focus();
+}
+
+function closeExamAccessDialog() {
+  if (examAccessDialog.open) examAccessDialog.close();
+}
+
 quizbeeDialog.addEventListener('close', () => {
   if (quizbeeTrigger instanceof HTMLElement) quizbeeTrigger.focus();
 });
 quizbeeDialog.addEventListener('click', event => {
   if (event.target === quizbeeDialog) closeQuizBeeDialog();
+});
+examAccessDialog.addEventListener('close', () => {
+  if (examAccessTrigger instanceof HTMLElement) examAccessTrigger.focus();
+});
+examAccessDialog.addEventListener('click', event => {
+  if (event.target === examAccessDialog) closeExamAccessDialog();
 });
 
 quizbeeCodeForm.addEventListener('submit', async event => {
@@ -2368,6 +2439,44 @@ quizbeeCodeForm.addEventListener('submit', async event => {
     quizbeeCodeInput.focus();
   } finally {
     quizbeeSubmit.disabled = false;
+  }
+});
+
+examAccessForm.addEventListener('submit', async event => {
+  event.preventDefault();
+  const code = examAccessCodeInput.value.trim();
+  if (!/^\d{8}$/.test(code)) {
+    examAccessCodeError.textContent = 'Please enter the 8-digit exam code from your teacher.';
+    examAccessCodeInput.focus();
+    return;
+  }
+
+  examAccessCodeError.textContent = '';
+  examAccessSubmit.disabled = true;
+  try {
+    const response = await fetch(examAccessForm.dataset.redeemUrl, {
+      method: 'POST',
+      headers: {
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]').content
+      },
+      body: JSON.stringify({ code })
+    });
+    const data = await response.json();
+    if (!response.ok || !data.success) {
+      examAccessCodeError.textContent = data.message || 'Exam code could not be verified.';
+      examAccessCodeInput.focus();
+      return;
+    }
+
+    window.location.assign(data.redirect_url);
+  } catch (error) {
+    console.error('Exam code validation failed:', error);
+    examAccessCodeError.textContent = 'Could not verify the code because of a network error. Please try again.';
+    examAccessCodeInput.focus();
+  } finally {
+    examAccessSubmit.disabled = false;
   }
 });
 

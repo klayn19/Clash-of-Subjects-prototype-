@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\ExamAccess;
 use App\Support\QuestionAnswer;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -36,6 +37,10 @@ class GeneralKnowledgeController extends Controller
             ->whereRaw('LOWER(subject) = ?', [$subject])
             ->whereRaw('LOWER(type) IN (?, ?)', ['quiz', 'exam'])
             ->whereNull('archived_at');
+        $examAccess = session('user_role') === 'student' && session('user_id')
+            ? session('exam_access')
+            : null;
+        ExamAccess::restrictExamQuestions($query, $examAccess);
         $difficulty = $request->input('difficulty');
 
         if ($difficulty === null) {
@@ -151,6 +156,10 @@ class GeneralKnowledgeController extends Controller
             ->whereIn(DB::raw('LOWER(subject)'), ['english', 'math', 'science'])
             ->whereNull('archived_at')
             ->whereIn('type', ['quiz', 'exam']);
+        $examAccess = session('user_role') === 'student' && session('user_id')
+            ? session('exam_access')
+            : null;
+        ExamAccess::restrictExamQuestions($baseQuery, $examAccess);
 
         if (session('user_role') === 'student' && session('user_id')) {
             $studentId = (int) session('user_id');

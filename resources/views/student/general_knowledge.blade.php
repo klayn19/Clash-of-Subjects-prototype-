@@ -611,7 +611,7 @@
         <div class="corner-bl"></div><div class="corner-br"></div>
         <div class="panel-title">CHOOSE YOUR SUBJECT ARENA</div>
         <p style="text-align:center; color: var(--text-dim); margin-bottom: 20px;">
-          Practice up to 20 quiz and exam questions for your selected subject, randomly chosen across all sections and quarters. Your score is shown for this session only and is not saved to My Grades.
+          Practice questions for your selected subject, randomly chosen across all sections and quarters. Teacher-assigned class exams require an exam code. Your score is shown for this session only and is not saved to My Grades.
         </p>
 
         <div class="subject-grid">

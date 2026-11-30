@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use App\Models\Section;
 use App\Support\QuestionAnswer;
+use App\Support\ExamAccess;
 
 class StudentController extends Controller
 {
@@ -113,8 +114,8 @@ class StudentController extends Controller
             ->where('student_id', $studentId)
             ->orderByDesc('created_at')
             ->orderByDesc('id')
-            ->limit(10)
-            ->get(['result', 'created_at']);
+            ->paginate(5, ['result', 'created_at'], 'matches_page')
+            ->appends(array_merge($request->except('matches_page'), ['section' => 'grades']));
         $leaderboardClasses = DB::table('class_students')
             ->join('classes', 'class_students.class_id', '=', 'classes.id')
             ->where('class_students.student_id', $studentId)
@@ -396,12 +397,35 @@ class StudentController extends Controller
         if ($classId <= 0) {
             return response()->json(['success' => false, 'message' => 'You are not enrolled in this class.'], 403);
         }
-        $isClassMember = DB::table('class_students')
-            ->where('class_id', $classId)
-            ->where('student_id', $studentId)
-            ->exists();
+        $studentSection = DB::table('users')
+            ->where('id', $studentId)
+            ->value('section');
+        $isClassMember = $studentSection
+            ? DB::table('classes')
+                ->where('id', $classId)
+                ->where('section', $studentSection)
+                ->exists()
+            : DB::table('class_students')
+                ->where('class_id', $classId)
+                ->where('student_id', $studentId)
+                ->exists();
         if (!$isClassMember) {
             return response()->json(['success' => false, 'message' => 'You are not enrolled in this class.'], 403);
+        }
+        if (
+            $question->type === 'exam'
+            && (
+                (int) $question->class_id !== $classId
+                || !ExamAccess::allows(
+                    session('exam_access'),
+                    $classId,
+                    (string) $question->subject,
+                    (int) $question->quarter,
+                    (int) $question->sequence_number
+                )
+            )
+        ) {
+            return response()->json(['success' => false, 'message' => 'Enter the access code for this exam first.'], 403);
         }
 
         $correctKey = QuestionAnswer::normalizeKey((string) $question->answer, [
@@ -530,6 +554,101 @@ class StudentController extends Controller
             'success' => true,
             'mission_points' => $missionPoints,
             'message' => 'Mission reward claimed.',
+        ]);
+    }
+
+    public function redeemExamCode(Request $request)
+    {
+        if (session('user_role') !== 'student' || !session('user_id')) {
+            return response()->json(['success' => false, 'message' => 'Please log in as a student to access an exam.'], 403);
+        }
+
+        if ($request->has('subject')) {
+            $request->merge([
+                'subject' => strtolower(trim((string) $request->input('subject'))),
+            ]);
+        }
+        $validated = $request->validate([
+            'code' => 'required|string|regex:/^\d{8}$/',
+            'subject' => 'sometimes|in:english,math,science',
+            'quarter' => 'sometimes|integer|between:1,4',
+            'sequence_number' => 'sometimes|integer|min:1',
+        ]);
+        $appKey = (string) config('app.key');
+        if ($appKey === '') {
+            Log::error('Exam code validation is unavailable because the application key is not configured.');
+            return response()->json(['success' => false, 'message' => 'Exam access is temporarily unavailable. Please contact your teacher.'], 500);
+        }
+
+        $codeHash = hash_hmac('sha256', 'exam:' . $validated['code'], $appKey);
+        $exam = DB::table('exam_access_codes')
+            ->join('classes', 'exam_access_codes.class_id', '=', 'classes.id')
+            ->where('exam_access_codes.code_hash', $codeHash)
+            ->whereColumn('classes.teacher_id', 'exam_access_codes.teacher_id')
+            ->whereExists(function ($query) {
+                $query->selectRaw('1')
+                    ->from('questions')
+                    ->whereColumn('questions.class_id', 'exam_access_codes.class_id')
+                    ->whereColumn('questions.subject', 'exam_access_codes.subject')
+                    ->where('questions.type', 'exam')
+                    ->whereColumn('questions.quarter', 'exam_access_codes.quarter')
+                    ->whereColumn('questions.sequence_number', 'exam_access_codes.sequence_number')
+                    ->whereNull('questions.archived_at');
+            })
+            ->first([
+                'exam_access_codes.class_id',
+                'exam_access_codes.subject',
+                'exam_access_codes.quarter',
+                'exam_access_codes.sequence_number',
+            ]);
+
+        if (!$exam) {
+            return response()->json(['success' => false, 'message' => 'That exam code is invalid or the exam is unavailable.'], 422);
+        }
+
+        if (
+            (isset($validated['subject']) && $validated['subject'] !== strtolower(trim((string) $exam->subject)))
+            || (isset($validated['quarter']) && (int) $validated['quarter'] !== (int) $exam->quarter)
+            || (isset($validated['sequence_number']) && (int) $validated['sequence_number'] !== (int) $exam->sequence_number)
+        ) {
+            return response()->json(['success' => false, 'message' => 'That exam code is invalid or the exam is unavailable.'], 422);
+        }
+
+        $studentSection = DB::table('users')
+            ->where('id', session('user_id'))
+            ->where('role', 'student')
+            ->value('section');
+        $isEnrolled = $studentSection
+            ? DB::table('classes')
+                ->where('id', $exam->class_id)
+                ->where('section', $studentSection)
+                ->exists()
+            : DB::table('class_students')
+                ->where('class_id', $exam->class_id)
+                ->where('student_id', session('user_id'))
+                ->exists();
+        if (!$isEnrolled) {
+            return response()->json(['success' => false, 'message' => 'That exam code is invalid or the exam is unavailable.'], 422);
+        }
+
+        session([
+            'exam_access' => [
+                'class_id' => (int) $exam->class_id,
+                'subject' => strtolower(trim((string) $exam->subject)),
+                'quarter' => (int) $exam->quarter,
+                'sequence_number' => (int) $exam->sequence_number,
+            ],
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'redirect_url' => route('gameplay', ['uid' => session('user_id')]),
+            'exam' => [
+                'class_id' => (int) $exam->class_id,
+                'subject' => strtolower(trim((string) $exam->subject)),
+                'quarter' => (int) $exam->quarter,
+                'sequence_number' => (int) $exam->sequence_number,
+            ],
         ]);
     }
 
