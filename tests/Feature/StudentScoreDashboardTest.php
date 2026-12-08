@@ -363,6 +363,57 @@ class StudentScoreDashboardTest extends TestCase
             ->assertSee('<section id="section-notes" class="section active">', false);
     }
 
+    public function test_dashboard_shows_quiz_and_exam_score_improvement_for_the_selected_subject(): void
+    {
+        $studentId = DB::table('users')->insertGetId([
+            'first_name' => 'Student',
+            'last_name' => 'Progress',
+            'email' => 'student.progress@example.test',
+            'role' => 'student',
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+
+        foreach ([
+            ['math', 'quiz', 40, now()->subDays(2)],
+            ['math', 'exam', 65, now()->subDay()],
+            ['english', 'quiz', 95, now()],
+            ['math', 'grade', 100, now()],
+        ] as [$subject, $type, $percent, $createdAt]) {
+            DB::table('student_scores')->insert([
+                'student_id' => $studentId,
+                'subject' => $subject,
+                'type' => $type,
+                'quarter' => 1,
+                'sequence_number' => 1,
+                'correct' => $percent,
+                'total' => 100,
+                'percent' => $percent,
+                'created_at' => $createdAt,
+                'updated_at' => $createdAt,
+            ]);
+        }
+
+        $this->withSession([
+            'user_id' => $studentId,
+            'user_role' => 'student',
+            'user_name' => 'Student Progress',
+        ])->get('/student/dashboard?trend_subject=math')
+            ->assertOk()
+            ->assertSee('MATH quiz and exam score trend')
+            ->assertSee('Improved by 25.00 percentage points')
+            ->assertSee('QUIZ ·', false)
+            ->assertSee('EXAM ·', false)
+            ->assertDontSee('ENGLISH quiz and exam score trend')
+            ->assertSee('<polyline class="score-trend-line"', false);
+
+        $this->get('/student/dashboard?trend_subject=english')
+            ->assertOk()
+            ->assertSee('Need another result to show your progress')
+            ->assertSee('ENGLISH quiz and exam score trend')
+            ->assertDontSee('Improved by');
+    }
+
     public function test_student_can_filter_grades_by_subject_and_type_while_paging(): void
     {
         $studentId = DB::table('users')->insertGetId([

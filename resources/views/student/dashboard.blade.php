@@ -1612,6 +1612,47 @@
       transform: translateY(-1px);
     }
     .leaderboard-load-button:active { transform: translateY(0); }
+    .score-trend-summary {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 0 0 18px;
+      padding: 14px 16px;
+      background: rgba(7, 14, 30, 0.48);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-md);
+    }
+    .score-trend-indicator {
+      display: grid;
+      flex: 0 0 42px;
+      width: 42px;
+      height: 42px;
+      place-items: center;
+      color: #c1cce1;
+      background: rgba(157, 177, 220, 0.1);
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      font-size: 19px;
+    }
+    .score-trend-indicator.is-up { color: #7ce2ac; background: rgba(39, 174, 96, 0.12); }
+    .score-trend-indicator.is-down { color: #ff9a9f; background: rgba(192, 57, 43, 0.12); }
+    .score-trend-copy { min-width: 0; }
+    .score-trend-result { color: #f1f5ff; font-size: 14px; font-weight: 700; }
+    .score-trend-caption { margin-top: 3px; color: #aebbd3; font-size: 12px; line-height: 1.45; }
+    .score-trend-chart-scroll { overflow-x: auto; }
+    .score-trend-chart { display: block; width: 100%; min-width: 540px; height: auto; }
+    .score-trend-grid { stroke: rgba(157, 177, 220, 0.16); stroke-width: 1; }
+    .score-trend-axis-label { fill: #aebbd3; font: 11px 'Outfit', sans-serif; }
+    .score-trend-date-label { fill: #c9d4eb; font: 10px 'Outfit', sans-serif; }
+    .score-trend-line { fill: none; stroke: #f5c84b; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+    .score-trend-point { stroke: #0c152b; stroke-width: 3; }
+    .score-trend-point--quiz { fill: #73b7ff; }
+    .score-trend-point--exam { fill: #f5c84b; }
+    .score-trend-legend { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 12px; color: #b4bfd5; font-size: 11px; }
+    .score-trend-legend span { display: inline-flex; align-items: center; gap: 7px; }
+    .score-trend-legend i { width: 9px; height: 9px; border-radius: 50%; }
+    .score-trend-legend .legend-quiz { background: #73b7ff; }
+    .score-trend-legend .legend-exam { background: #f5c84b; }
     .badge { padding: 4px 8px; border: 1px solid transparent; border-radius: 999px; box-shadow: none; font-size: 10px; }
     .badge-green { color: #7ce2ac; background: rgba(39, 174, 96, 0.14); border-color: rgba(66, 201, 139, 0.24); }
     .badge-gold, .badge-yellow { color: #f8dc82; background: rgba(240, 192, 48, 0.13); border-color: rgba(245, 200, 75, 0.25); }
@@ -1876,9 +1917,6 @@
               <i class="fas fa-gamepad" aria-hidden="true"></i>
             </a>
           </div>
-          <div style="display:flex;justify-content:center;margin-top:14px;">
-            <button type="button" class="quizbee-submit" onclick="enterExamAccess()">ENTER EXAM CODE</button>
-          </div>
         </div>
 
         @php
@@ -2020,9 +2058,84 @@
 
         <div class="panel">
           <div class="corner-bl"></div><div class="corner-br"></div>
+          <div class="panel-title">📈 SCORE PROGRESS</div>
+          <form class="leaderboard-filter-row" method="GET" action="{{ route('student.dashboard') }}">
+            <input type="hidden" name="section" value="grades">
+            <input type="hidden" name="subject" value="{{ $selectedGradeSubject }}">
+            <input type="hidden" name="type" value="{{ $selectedGradeType }}">
+            <label class="leaderboard-filter-label" for="trendSubjectFilter">SUBJECT</label>
+            <select class="leaderboard-filter-select" id="trendSubjectFilter" name="trend_subject">
+              @forelse($trendSubjects as $subject)
+                <option value="{{ $subject }}" {{ $selectedTrendSubject === $subject ? 'selected' : '' }}>{{ strtoupper($subject) }}</option>
+              @empty
+                <option value="">No quiz or exam scores</option>
+              @endforelse
+            </select>
+            <button type="submit" class="leaderboard-load-button" {{ $trendSubjects->isEmpty() ? 'disabled' : '' }}>UPDATE CHART</button>
+          </form>
+
+          @if($scoreTrend->isNotEmpty())
+            @php
+              $trendPolyline = $trendChartPoints->map(fn ($point) => $point['x'] . ',' . $point['y'])->implode(' ');
+            @endphp
+            <div class="score-trend-summary" role="status" aria-live="polite">
+              <span class="score-trend-indicator {{ $trendChange === null ? '' : ($trendChange > 0 ? 'is-up' : ($trendChange < 0 ? 'is-down' : '')) }}" aria-hidden="true">
+                {{ $trendChange === null ? '•' : ($trendChange > 0 ? '↗' : ($trendChange < 0 ? '↘' : '→')) }}
+              </span>
+              <div class="score-trend-copy">
+                <div class="score-trend-result">
+                  @if($trendChange === null)
+                    Need another result to show your progress
+                  @elseif($trendChange > 0)
+                    Improved by {{ number_format($trendChange, 2) }} percentage points
+                  @elseif($trendChange < 0)
+                    Down {{ number_format(abs($trendChange), 2) }} percentage points
+                  @else
+                    No change from your previous result
+                  @endif
+                </div>
+                <p class="score-trend-caption">
+                  @if($trendChange !== null)
+                    Comparing your latest {{ strtolower($scoreTrend->last()->type) }} with the previous quiz or exam in {{ strtoupper($selectedTrendSubject) }}.
+                  @else
+                    Your next quiz or exam in {{ strtoupper($selectedTrendSubject) }} will be compared with this score.
+                  @endif
+                  The chart shows your {{ $scoreTrend->count() }} most recent results.
+                </p>
+              </div>
+            </div>
+            <div class="score-trend-chart-scroll">
+              <svg class="score-trend-chart" viewBox="0 0 800 238" role="img" aria-labelledby="studentScoreTrendTitle studentScoreTrendDescription">
+                <title id="studentScoreTrendTitle">{{ strtoupper($selectedTrendSubject) }} quiz and exam score trend</title>
+                <desc id="studentScoreTrendDescription">A line chart showing the percentage of correct answers for recent quizzes and exams, from oldest to newest.</desc>
+                @foreach([100, 75, 50, 25, 0] as $tick)
+                  @php $tickY = 190 - ($tick * 1.6); @endphp
+                  <line class="score-trend-grid" x1="56" y1="{{ $tickY }}" x2="770" y2="{{ $tickY }}" />
+                  <text class="score-trend-axis-label" x="48" y="{{ $tickY + 4 }}" text-anchor="end">{{ $tick }}%</text>
+                @endforeach
+                @if($scoreTrend->count() > 1)
+                  <polyline class="score-trend-line" points="{{ $trendPolyline }}" />
+                @endif
+                @foreach($trendChartPoints as $point)
+                  <circle class="score-trend-point {{ $point['type'] === 'EXAM' ? 'score-trend-point--exam' : 'score-trend-point--quiz' }}" cx="{{ $point['x'] }}" cy="{{ $point['y'] }}" r="6">
+                    <title>{{ $point['type'] }} · {{ $point['label'] }} · {{ number_format($point['percent'], 2) }}% · Q{{ $point['quarter'] }} / #{{ $point['sequence'] }}</title>
+                  </circle>
+                  <text class="score-trend-date-label" x="{{ $point['x'] }}" y="218" text-anchor="middle">{{ $point['label'] }}</text>
+                @endforeach
+              </svg>
+            </div>
+            <div class="score-trend-legend" aria-hidden="true">
+              <span><i class="legend-quiz"></i>QUIZ</span>
+              <span><i class="legend-exam"></i>EXAM</span>
+            </div>
+          @else
+            <p class="dashboard-empty-state">Quiz and exam results for this subject will appear here after you complete one.</p>
+          @endif
+
           <div class="panel-title">🏆 MY GRADES</div>
           <form class="leaderboard-filter-row" method="GET" action="{{ route('student.dashboard') }}">
             <input type="hidden" name="section" value="grades">
+            <input type="hidden" name="trend_subject" value="{{ $selectedTrendSubject }}">
             <label class="leaderboard-filter-label" for="gradeSubjectFilter">SUBJECT</label>
             <select class="leaderboard-filter-select" id="gradeSubjectFilter" name="subject">
               <option value="">All subjects</option>

@@ -9,6 +9,8 @@
 
 ## Sample Accounts
 
+For complete installation, role workflows, database operations, and troubleshooting guidance, see the [Clash of Subjects System Manual](SYSTEM_MANUAL.md).
+
 The database seeder creates these demo accounts if they do not already exist:
 
 | Role | Email | Password |

@@ -141,6 +141,51 @@ class StudentController extends Controller
             $selectedGradeType = '';
         }
 
+        $trendSubjects = (clone $scoreQuery)
+            ->whereIn('type', ['quiz', 'exam'])
+            ->distinct()
+            ->orderBy('subject')
+            ->pluck('subject');
+        $selectedTrendSubject = (string) $request->query('trend_subject', '');
+        if (!$trendSubjects->contains($selectedTrendSubject)) {
+            $selectedTrendSubject = $trendSubjects->contains($selectedGradeSubject)
+                ? $selectedGradeSubject
+                : (string) $trendSubjects->first();
+        }
+
+        $scoreTrend = collect();
+        if ($selectedTrendSubject !== '') {
+            $scoreTrend = DB::table('student_scores')
+                ->where('student_id', $studentId)
+                ->where('subject', $selectedTrendSubject)
+                ->whereIn('type', ['quiz', 'exam'])
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->limit(10)
+                ->get(['type', 'quarter', 'sequence_number', 'correct', 'total', 'percent', 'created_at'])
+                ->reverse()
+                ->values();
+        }
+
+        $trendCount = $scoreTrend->count();
+        $trendChartPoints = $scoreTrend->values()->map(function ($score, $index) use ($trendCount) {
+            $percent = (float) $score->percent;
+            $chartPercent = max(0, min(100, $percent));
+
+            return [
+                'x' => $trendCount > 1 ? round(60 + ($index * 680 / ($trendCount - 1)), 1) : 400,
+                'y' => round(190 - ($chartPercent * 1.6), 1),
+                'percent' => round($percent, 2),
+                'label' => \Carbon\Carbon::parse($score->created_at)->format('M j'),
+                'type' => strtoupper((string) $score->type),
+                'quarter' => $score->quarter,
+                'sequence' => $score->sequence_number,
+            ];
+        });
+        $trendChange = $trendCount > 1
+            ? round((float) $scoreTrend->last()->percent - (float) $scoreTrend[$trendCount - 2]->percent, 2)
+            : null;
+
         $scores = (clone $scoreQuery)
             ->when($selectedGradeSubject !== '', fn ($query) => $query->where('subject', $selectedGradeSubject))
             ->when($selectedGradeType !== '', fn ($query) => $query->where('type', $selectedGradeType))
@@ -296,7 +341,7 @@ class StudentController extends Controller
             }
         }
 
-        return view('student.dashboard', compact('scores', 'notes', 'notificationNotes', 'unreadNotes', 'multiplayerWins', 'multiplayerHistory', 'leaderboardClasses', 'quizbeeAttempts', 'quizbeeHistoryAvailable', 'activeSection', 'gradeSubjects', 'selectedGradeSubject', 'selectedGradeType', 'studentProfile', 'missions', 'missionPoints', 'missionStreak', 'characterUnlocks'));
+        return view('student.dashboard', compact('scores', 'notes', 'notificationNotes', 'unreadNotes', 'multiplayerWins', 'multiplayerHistory', 'leaderboardClasses', 'quizbeeAttempts', 'quizbeeHistoryAvailable', 'activeSection', 'gradeSubjects', 'selectedGradeSubject', 'selectedGradeType', 'trendSubjects', 'selectedTrendSubject', 'scoreTrend', 'trendChartPoints', 'trendChange', 'studentProfile', 'missions', 'missionPoints', 'missionStreak', 'characterUnlocks'));
     }
 
     public function recordQuizbeeAnswer(Request $request)
